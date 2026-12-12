@@ -11,6 +11,7 @@ Tower Rush é um projeto desenvolvido durante o Bootcamp Itaú, com o objetivo d
 O jogo consiste em posicionar blocos com precisão para construir a torre mais alta possível.
 
 O projeto busca proporcionar uma experiência envolvente, combinando elementos visuais tridimensionais, animações, cores personalizáveis e uma estética inspirada em ilhas flutuantes.
+O jogo será publicado oficialmente na Google Play Store, ficando disponível para download por meio da loja oficial do Android.
 
 ## Imagens do projeto
 
