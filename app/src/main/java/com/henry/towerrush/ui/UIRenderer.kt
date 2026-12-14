@@ -113,14 +113,9 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     private fun drawBotRankingButton(canvas: Canvas, width: Float, height: Float, u: Float) {
         val cy = height * 0.95f
-        botRankingButtonBounds.set(width / 2f - 240f * u, cy - 44f * u, width / 2f + 240f * u, cy + 44f * u)
-        val r = 44f * u
-        fillPaint.color = 0xE60F0722.toInt()
-        canvas.drawRoundRect(botRankingButtonBounds, r, r, fillPaint)
-        strokePaint.shader = null
-        strokePaint.color = 0x55FFFFFF
-        strokePaint.strokeWidth = 3f * u
-        canvas.drawRoundRect(botRankingButtonBounds, r, r, strokePaint)
+        botRankingButtonBounds.set(width / 2f - 240f * u, cy - 48f * u, width / 2f + 240f * u, cy + 48f * u)
+        val r = 48f * u
+        drawGlass(canvas, botRankingButtonBounds, r, 0xE61A072E.toInt(), 0x66FFFFFF.toInt())
 
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = boldFace
@@ -275,11 +270,17 @@ class UIRenderer(private val storeManager: StoreManager) {
         hasRevived: Boolean, adLoaded: Boolean, adLoading: Boolean
     ) {
         val u = width / 941f
-        fillPaint.color = 0xCC0A041E.toInt()
+        val bgShader = LinearGradient(
+            0f, 0f, 0f, height,
+            intArrayOf(0xDD3A0A18.toInt(), 0xEE7A1528.toInt(), 0xDD1E040A.toInt()),
+            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+        )
+        fillPaint.shader = bgShader
         canvas.drawRect(0f, 0f, width, height, fillPaint)
+        fillPaint.shader = null
 
-        rect.set(width * 0.5f - 400f * u, height * 0.5f - 440f * u, width * 0.5f + 400f * u, height * 0.5f + 440f * u)
-        drawGlass(canvas, rect, 52f * u, 0xE62A1056.toInt(), 0x99FFE27A.toInt())
+        rect.set(width * 0.5f - 410f * u, height * 0.5f - 450f * u, width * 0.5f + 410f * u, height * 0.5f + 450f * u)
+        drawGlass(canvas, rect, 56f * u, 0xE62A0D18.toInt(), 0x88FFAAAA.toInt())
 
         textPaint.typeface = blackFace
         textPaint.color = Color.WHITE
@@ -288,7 +289,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
         // Pontuação
         textPaint.typeface = mediumFace
-        textPaint.color = 0xFFE0D2FF.toInt()
+        textPaint.color = 0xFFFFD4D4.toInt()
         textPaint.textSize = 28f * u
         canvas.drawText("Pontuação da Partida", width / 2f, rect.top + 165f * u, textPaint)
 
@@ -305,7 +306,7 @@ class UIRenderer(private val storeManager: StoreManager) {
             textPaint.color = 0xFFFFE27A.toInt()
             canvas.drawText("🎉 NOVO RECORDE PESSOAL!", width / 2f, rect.top + 315f * u, textPaint)
         } else {
-            textPaint.color = 0xFFE0D2FF.toInt()
+            textPaint.color = 0xFFFFD4D4.toInt()
             canvas.drawText("Recorde: $high", width / 2f, rect.top + 315f * u, textPaint)
         }
 
@@ -316,7 +317,7 @@ class UIRenderer(private val storeManager: StoreManager) {
             val btnTop = rect.top + 360f * u
             reviveButtonBounds.set(width / 2f - btnW / 2f, btnTop, width / 2f + btnW / 2f, btnTop + btnH)
 
-            fillPaint.color = if (adLoaded) 0xFF7B3DFF.toInt() else 0xFF4A3C78.toInt()
+            fillPaint.color = if (adLoaded) 0xFF991530.toInt() else 0xFF552233.toInt()
             canvas.drawRoundRect(reviveButtonBounds, btnH / 2f, btnH / 2f, fillPaint)
             strokePaint.color = 0xAAFFFFFF.toInt()
             strokePaint.strokeWidth = 3.5f * u
@@ -341,9 +342,9 @@ class UIRenderer(private val storeManager: StoreManager) {
         val restTop = if (!hasRevived) rect.top + 480f * u else rect.top + 390f * u
         gameOverRestartButtonBounds.set(width / 2f - restW / 2f, restTop, width / 2f + restW / 2f, restTop + restH)
 
-        fillPaint.color = 0x44FFFFFF
+        fillPaint.color = 0x33FFFFFF
         canvas.drawRoundRect(gameOverRestartButtonBounds, restH / 2f, restH / 2f, fillPaint)
-        strokePaint.color = 0x66FFFFFF
+        strokePaint.color = 0x55FFFFFF
         strokePaint.strokeWidth = 3f * u
         canvas.drawRoundRect(gameOverRestartButtonBounds, restH / 2f, restH / 2f, strokePaint)
 

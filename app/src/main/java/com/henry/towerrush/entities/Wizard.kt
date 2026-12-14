@@ -52,9 +52,16 @@ class Wizard {
     private val plife = FloatArray(pCount)
     private val psize = FloatArray(pCount)
     private val pcol = IntArray(pCount)
-    private val sparkColors = intArrayOf(
-        0xFFFFE27A.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF9BE0.toInt(), 0xFFA8EEFF.toInt(), 0xFFD1A8FF.toInt()
-    )
+
+    private val redSparks = intArrayOf(0xFFFFE27A.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF9BE0.toInt(), 0xFFFFC2D1.toInt())
+    private val blueSparks = intArrayOf(0xFFA8EEFF.toInt(), 0xFF7BE8FF.toInt(), 0xFFFFFFFF.toInt(), 0xFF4DA6FF.toInt())
+    private val purpleSparks = intArrayOf(0xFFD1A8FF.toInt(), 0xFFB17EFF.toInt(), 0xFFFFB6F0.toInt(), 0xFFFFFFFF.toInt())
+
+    private fun getSparkColors(): IntArray = when (skinColor) {
+        "blue" -> blueSparks
+        "purple" -> purpleSparks
+        else -> redSparks
+    }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -99,6 +106,7 @@ class Wizard {
 
     private fun burst(cx: Float, cy: Float, count: Int, speed: Float) {
         var spawned = 0
+        val colors = getSparkColors()
         for (i in 0 until pCount) {
             if (spawned >= count) break
             if (plife[i] > 0f) continue
@@ -109,7 +117,7 @@ class Wizard {
             pvy[i] = sin(a) * v - speed * 0.15f
             plife[i] = 0.7f + Random.nextFloat() * 0.3f
             psize[i] = (7f + Random.nextFloat() * 13f) * scale
-            pcol[i] = sparkColors[Random.nextInt(sparkColors.size)]
+            pcol[i] = colors[Random.nextInt(colors.size)]
             spawned++
         }
     }
@@ -200,7 +208,12 @@ class Wizard {
                 val sx = cos(ang) * (150f + 12f * sin(clock * 2f + i))
                 val sy = -190f + sin(ang) * 70f
                 val tw = 0.55f + 0.45f * sin(clock * 5f + i * 2f)
-                fill.color = (((120 + 135 * tw).toInt() shl 24) or 0x00FFE27A)
+                val sparkCol = when (skinColor) {
+                    "blue" -> 0x00A8EEFF
+                    "purple" -> 0x00D1A8FF
+                    else -> 0x00FFE27A
+                }
+                fill.color = (((120 + 135 * tw).toInt() shl 24) or sparkCol)
                 drawSparkle(canvas, sx, sy, 10f + 8f * tw)
             }
         }
@@ -213,9 +226,14 @@ class Wizard {
         val cy = y - 170f * scale
         val pulse = sin(p * PI.toFloat())
         val base = 230f * scale
-        fill.color = ((60f * pulse).toInt() shl 24) or 0x00B58CFF
+        val (c1, c2) = when (skinColor) {
+            "blue" -> Pair(0x0000A8FF, 0x00A8EEFF)
+            "purple" -> Pair(0x007223B2, 0x00D1A8FF)
+            else -> Pair(0x00B58CFF, 0x00FFB6F0)
+        }
+        fill.color = ((60f * pulse).toInt() shl 24) or c1
         canvas.drawCircle(cx, cy, base * (0.55f + 0.6f * p), fill)
-        fill.color = ((90f * pulse).toInt() shl 24) or 0x00FFB6F0
+        fill.color = ((90f * pulse).toInt() shl 24) or c2
         canvas.drawCircle(cx, cy, base * (0.35f + 0.4f * p), fill)
         fill.color = ((140f * pulse).toInt() shl 24) or 0x00FFFFFF
         canvas.drawCircle(cx, cy, base * (0.15f + 0.2f * p), fill)
