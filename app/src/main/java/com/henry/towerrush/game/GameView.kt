@@ -226,6 +226,24 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 uiRenderer.drawBotRanking(canvas, w, h, prefs.highScore, botRankingManager)
             }
+            GameState.SETTINGS -> {
+                if (storeManager.getCurrentTheme().id == "aquatic") {
+                    menuWaterTower.draw(canvas, w, h, frameTime)
+                } else {
+                    drawShowcase(canvas, w, h)
+                }
+                backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
+                uiRenderer.drawSettings(canvas, w, h, prefs.musicVolume)
+            }
+            GameState.WIZARD_SKIN -> {
+                if (storeManager.getCurrentTheme().id == "aquatic") {
+                    menuWaterTower.draw(canvas, w, h, frameTime)
+                } else {
+                    drawShowcase(canvas, w, h)
+                }
+                backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
+                uiRenderer.drawWizardSkinMenu(canvas, w, h, prefs.wizardColor)
+            }
             GameState.PLAYING -> {
                 drawTower(canvas, h, engine.movingBlock)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
@@ -301,19 +319,69 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     // ------------------------------------------------------------------ toque
 
+    fun handleBackPress(): Boolean {
+        if (engine.state != GameState.START && engine.state != GameState.PLAYING) {
+            engine.state = GameState.START
+            return true
+        }
+        return false
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN) {
+        if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
             val x = event.x
             val y = event.y
 
-            if (engine.state == GameState.START && uiRenderer.storeButtonBounds.contains(x, y)) {
-                engine.state = GameState.STORE
+            if (engine.state == GameState.SETTINGS) {
+                if (event.action == MotionEvent.ACTION_DOWN && uiRenderer.settingsCloseBounds.contains(x, y)) {
+                    engine.state = GameState.START
+                    return true
+                }
+                if (uiRenderer.volumeSliderBounds.contains(x, y) || event.action == MotionEvent.ACTION_MOVE) {
+                    val vol = ((x - uiRenderer.volumeSliderBounds.left) / uiRenderer.volumeSliderBounds.width()).coerceIn(0f, 1f)
+                    prefs.musicVolume = vol
+                    soundManager.setMusicVolume(vol)
+                    return true
+                }
                 return true
             }
 
-            if (engine.state == GameState.START && uiRenderer.botRankingButtonBounds.contains(x, y)) {
-                engine.state = GameState.BOT_RANKING
+            if (engine.state == GameState.WIZARD_SKIN) {
+                if (event.action == MotionEvent.ACTION_DOWN) {
+                    if (uiRenderer.wizardSkinCloseBounds.contains(x, y)) {
+                        engine.state = GameState.START
+                        return true
+                    }
+                    for (pair in uiRenderer.wizardSkinCardBounds) {
+                        if (pair.first.contains(x, y)) {
+                            prefs.wizardColor = pair.second
+                            engine.wizard.skinColor = pair.second
+                            return true
+                        }
+                    }
+                }
                 return true
+            }
+
+            if (event.action != MotionEvent.ACTION_DOWN) return true
+
+            if (engine.state == GameState.START) {
+                if (uiRenderer.storeButtonBounds.contains(x, y)) {
+                    engine.state = GameState.STORE
+                    return true
+                }
+                if (uiRenderer.botRankingButtonBounds.contains(x, y)) {
+                    engine.state = GameState.BOT_RANKING
+                    return true
+                }
+                if (uiRenderer.settingsButtonBounds.contains(x, y)) {
+                    engine.state = GameState.SETTINGS
+                    return true
+                }
+                if (uiRenderer.wizardSkinButtonBounds.contains(x, y)) {
+                    engine.state = GameState.WIZARD_SKIN
+                    return true
+                }
             }
 
             if (engine.state == GameState.STORE) {

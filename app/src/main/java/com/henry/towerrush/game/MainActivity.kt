@@ -18,6 +18,15 @@ class MainActivity : Activity() {
         hideSystemUI()
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (gameView.handleBackPress()) {
+            // handled
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     private fun hideSystemUI() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.let { controller ->
