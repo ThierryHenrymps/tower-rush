@@ -238,13 +238,13 @@ class BackgroundRenderer {
 
         skyShader = LinearGradient(
             0f, 0f, 0f, h,
-            intArrayOf(0xFF080320.toInt(), 0xFF1B0A58.toInt(), 0xFF3F1C9A.toInt(), 0xFF6A3FD0.toInt()),
-            floatArrayOf(0f, 0.35f, 0.7f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(0xFF0F0535.toInt(), 0xFF281068.toInt(), 0xFF4D1C9E.toInt(), 0xFF8338EC.toInt(), 0xFFB5179E.toInt()),
+            floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f), Shader.TileMode.CLAMP
         )
         glowShader = RadialGradient(
-            w * 0.5f, h * 0.62f, w * 0.95f,
-            intArrayOf(0x667B4DFF, 0x227B4DFF, 0x007B4DFF),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            w * 0.5f, h * 0.58f, w * 0.95f,
+            intArrayOf(0x779B5DE5.toInt(), 0x44F15BB5.toInt(), 0x1100F5D4.toInt(), 0x00000000),
+            floatArrayOf(0f, 0.4f, 0.75f, 1f), Shader.TileMode.CLAMP
         )
         beamShader = LinearGradient(
             0f, 0f, w * 0.75f, h,

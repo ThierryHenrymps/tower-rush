@@ -2,7 +2,9 @@ package com.henry.towerrush.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import java.util.Calendar
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 
 data class Competitor(
@@ -16,7 +18,8 @@ class BotRankingManager(context: Context) {
         context.getSharedPreferences("bot_ranking_prefs", Context.MODE_PRIVATE)
 
     companion object {
-        private const val KEY_LAST_DAY = "last_day"
+        private const val KEY_LAST_DATE = "last_date"
+        private const val KEY_DAILY_BEST_SCORE = "daily_best_score"
         private const val KEY_PROTECTION_COUNT = "protection_count"
         private const val KEY_LAST_MATCH_ID = "last_match_id"
     }
@@ -38,16 +41,34 @@ class BotRankingManager(context: Context) {
         get() = prefs.getLong(KEY_LAST_MATCH_ID, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_MATCH_ID, value).apply()
 
+    private fun getCurrentDateString(): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
     fun checkDailyReset() {
-        val cal = Calendar.getInstance()
-        val currentDay = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
-        val lastDay = prefs.getInt(KEY_LAST_DAY, 0)
-        if (currentDay != lastDay) {
-            prefs.edit().putInt(KEY_LAST_DAY, currentDay).apply()
+        val today = getCurrentDateString()
+        val lastDate = prefs.getString(KEY_LAST_DATE, "") ?: ""
+        if (today != lastDate) {
+            prefs.edit()
+                .putString(KEY_LAST_DATE, today)
+                .putInt(KEY_DAILY_BEST_SCORE, 0)
+                .apply()
             protectionMatchesRemaining = 0
-            prefs.edit().remove("bot_scores_seed").apply()
         }
     }
+
+    var dailyBestScore: Int
+        get() {
+            checkDailyReset()
+            return prefs.getInt(KEY_DAILY_BEST_SCORE, 0)
+        }
+        set(value) {
+            checkDailyReset()
+            val currentBest = prefs.getInt(KEY_DAILY_BEST_SCORE, 0)
+            if (value > currentBest) {
+                prefs.edit().putInt(KEY_DAILY_BEST_SCORE, value).apply()
+            }
+        }
 
     fun recordMatch(playerScore: Int, matchId: Long) {
         if (matchId == lastMatchId || matchId == 0L) return
@@ -55,31 +76,36 @@ class BotRankingManager(context: Context) {
 
         checkDailyReset()
 
-        val competitors = getCompetitors(playerScore)
+        // Atualiza apenas se a pontuação da partida for maior que o melhor resultado de hoje
+        if (playerScore > dailyBestScore) {
+            dailyBestScore = playerScore
+        }
+
+        val competitors = getCompetitors()
         if (competitors.first().isPlayer) {
-            // Player achieved 1st place! Grant or renew protection for 3 matches.
             protectionMatchesRemaining = 3
         } else {
-            // If protected, decrement counter per match concluded.
             if (protectionMatchesRemaining > 0) {
                 protectionMatchesRemaining--
             }
         }
     }
 
-    fun getCompetitors(playerHighScore: Int): List<Competitor> {
+    fun getCompetitors(playerHighScoreHint: Int = 0): List<Competitor> {
         checkDailyReset()
 
+        // Utiliza ESTRITAMENTE o melhor resultado do dia do jogador
+        val playerBestToday = dailyBestScore
+        val baseForBots = if (playerBestToday > 0) playerBestToday else 45
         val list = mutableListOf<Competitor>()
-        val effectivePlayerScore = max(playerHighScore, 60)
 
         botTemplates.forEachIndexed { index, template ->
             val variance = 0.9f + (index * 0.025f)
-            val botScore = (effectivePlayerScore * template.second * variance).toInt().coerceAtLeast(25)
+            val botScore = (baseForBots * template.second * variance).toInt().coerceAtLeast(20)
             list.add(Competitor(template.first, botScore, false))
         }
 
-        list.add(Competitor("Você", effectivePlayerScore, true))
+        list.add(Competitor("Você", playerBestToday, true))
 
         list.sortByDescending { it.score }
 

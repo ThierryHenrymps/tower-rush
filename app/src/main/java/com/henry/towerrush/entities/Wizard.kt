@@ -72,6 +72,17 @@ class Wizard {
     private val path = Path()
     private val rect = RectF()
 
+    fun showOnMenu(cx: Float, cy: Float, wizardScale: Float) {
+        isActive = true
+        x = cx
+        y = cy
+        scale = wizardScale
+        if (phase == Phase.HIDDEN) {
+            phase = Phase.IDLE
+            t = 0f
+        }
+    }
+
     fun summon(screenWidth: Float, screenHeight: Float) {
         isActive = true
         x = screenWidth / 2f

@@ -14,6 +14,7 @@ import com.henry.towerrush.data.GamePreferences
 import com.henry.towerrush.entities.Block
 import com.henry.towerrush.entities.IsoProjection
 import com.henry.towerrush.entities.Tower
+import com.henry.towerrush.entities.Wizard
 import com.henry.towerrush.media.SoundManager
 import com.henry.towerrush.media.aquatic.icon.MenuWaterTower
 import com.henry.towerrush.store.StoreManager
@@ -38,6 +39,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val botRankingManager = BotRankingManager(context)
     private val adMobManager = AdMobManager(context)
     private val menuWaterTower = MenuWaterTower()
+    private val menuWizard = Wizard()
 
     private var pulseAlpha = 255
     private var pulseAscending = false
@@ -159,7 +161,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             onBlockPlaced()
         }
         effects.update()
+        engine.wizard.skinColor = prefs.wizardColor
         engine.wizard.update()
+        if (width > 0 && height > 0) {
+            menuWizard.skinColor = prefs.wizardColor
+            menuWizard.showOnMenu(width.toFloat() * 0.80f, height.toFloat() * 0.58f, (width.toFloat() / 1080f) * 0.85f)
+            menuWizard.update()
+        }
 
         // transição suave entre o mundo roxo do menu e o degradê da partida
         val blendTarget = if (engine.state == GameState.START || engine.state == GameState.STORE || engine.state == GameState.BOT_RANKING || engine.state == GameState.SETTINGS || engine.state == GameState.WIZARD_SKIN || engine.state == GameState.NEW_RECORD) 0f else 1f
@@ -204,6 +212,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 } else {
                     drawShowcase(canvas, w, h)
                 }
+                menuWizard.draw(canvas)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 uiRenderer.drawStartScreen(canvas, w, h, pulseAlpha, prefs.highScore, frameTime)
             }
@@ -224,7 +233,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     drawShowcase(canvas, w, h)
                 }
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                uiRenderer.drawBotRanking(canvas, w, h, prefs.highScore, botRankingManager)
+                uiRenderer.drawBotRanking(canvas, w, h, botRankingManager.dailyBestScore, botRankingManager)
             }
             GameState.SETTINGS -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -241,6 +250,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 } else {
                     drawShowcase(canvas, w, h)
                 }
+                menuWizard.draw(canvas)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 uiRenderer.drawWizardSkinMenu(canvas, w, h, prefs.wizardColor)
             }

@@ -541,8 +541,14 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     fun drawBotRanking(canvas: Canvas, width: Float, height: Float, highScore: Int, botRankingManager: BotRankingManager) {
         val u = width / 941f
-        fillPaint.color = 0xB0090320.toInt()
+        val bgShader = LinearGradient(
+            0f, 0f, 0f, height,
+            intArrayOf(0xEE140838.toInt(), 0xEE3A1268.toInt(), 0xEE1E0530.toInt()),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+        )
+        fillPaint.shader = bgShader
         canvas.drawRect(0f, 0f, width, height, fillPaint)
+        fillPaint.shader = null
 
         // Botão Fechar
         botRankingCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
@@ -558,45 +564,66 @@ class UIRenderer(private val storeManager: StoreManager) {
         // Título
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = blackFace
-        textPaint.textSize = 48f * u
-        canvas.drawText("CLASSIFICAÇÃO DIÁRIA", width / 2f, 115f * u, textPaint)
+        textPaint.textSize = 52f * u
+        canvas.drawText("🏆 CLASSIFICAÇÃO DIÁRIA", width / 2f, 115f * u, textPaint)
         textPaint.typeface = mediumFace
         textPaint.textSize = 24f * u
         textPaint.color = 0xFFD9C8FF.toInt()
 
         val protection = botRankingManager.protectionMatchesRemaining
-        val subtitle = if (protection > 0) "🛡️ Proteção de 1º lugar ($protection restantes)" else "Atualizado em tempo real"
+        val subtitle = if (protection > 0) "🛡️ Proteção de 1º lugar ativa ($protection restantes)" else "⭐ O melhor resultado do dia conta!"
         canvas.drawText(subtitle, width / 2f, 155f * u, textPaint)
 
         val competitors = botRankingManager.getCompetitors(highScore)
 
         val top = 200f * u
-        val rowH = 82f * u
+        val rowH = 90f * u
         val margin = 40f * u
         val w = width - margin * 2f
 
         competitors.forEachIndexed { index, comp ->
-            val ry = top + index * (rowH + 12f * u)
+            val ry = top + index * (rowH + 14f * u)
             rect.set(margin, ry, margin + w, ry + rowH)
-            drawGlass(canvas, rect, 22f * u, if (comp.isPlayer) 0xCC3D1C8C.toInt() else 0xB3180A44.toInt(), if (comp.isPlayer) 0xFFFFE27A.toInt() else 0x38FFFFFF)
 
-            val medal = when (index) {
-                0 -> "1. 🥇 "
-                1 -> "2. 🥈 "
-                2 -> "3. 🥉 "
-                else -> "${index + 1}. 👤 "
+            val fillColor = when (index) {
+                0 -> 0xCC5A1B88.toInt()
+                1 -> 0xCC4A2A78.toInt()
+                2 -> 0xCC3A2068.toInt()
+                else -> if (comp.isPlayer) 0xCC6B21A8.toInt() else 0x99180A44.toInt()
             }
-            val displayName = medal + comp.name
+            val borderColor = when (index) {
+                0 -> 0xFFFFE27A.toInt()
+                1 -> 0xFFE0E0E0.toInt()
+                2 -> 0xFFD4A373.toInt()
+                else -> if (comp.isPlayer) 0xFFFFE27A.toInt() else 0x44FFFFFF
+            }
+
+            drawGlass(canvas, rect, 28f * u, fillColor, borderColor)
+
+            val rankBadge = when (index) {
+                0 -> "👑 1º"
+                1 -> "🥈 2º"
+                2 -> "🥉 3º"
+                else -> "   ${index + 1}º"
+            }
 
             textPaint.textAlign = Paint.Align.LEFT
+            textPaint.typeface = blackFace
+            textPaint.color = if (index == 0) 0xFFFFE27A.toInt() else Color.WHITE
+            textPaint.textSize = 32f * u
+            canvas.drawText(rankBadge, rect.left + 30f * u, rect.centerY() + 11f * u, textPaint)
+
             textPaint.typeface = if (comp.isPlayer) boldFace else mediumFace
             textPaint.color = if (comp.isPlayer) 0xFFFFE27A.toInt() else Color.WHITE
-            textPaint.textSize = 28f * u
-            canvas.drawText(displayName, rect.left + 30f * u, rect.centerY() + 10f * u, textPaint)
+            textPaint.textSize = 30f * u
+            val nameText = if (comp.isPlayer) "${comp.name} (Você)" else comp.name
+            canvas.drawText(nameText, rect.left + 150f * u, rect.centerY() + 11f * u, textPaint)
 
             textPaint.textAlign = Paint.Align.RIGHT
-            textPaint.typeface = boldFace
-            canvas.drawText("${comp.score} pts", rect.right - 30f * u, rect.centerY() + 10f * u, textPaint)
+            textPaint.typeface = blackFace
+            textPaint.color = 0xFF9BFFC9.toInt()
+            textPaint.textSize = 34f * u
+            canvas.drawText("${comp.score} pts", rect.right - 35f * u, rect.centerY() + 11f * u, textPaint)
         }
         textPaint.textAlign = Paint.Align.CENTER
     }
