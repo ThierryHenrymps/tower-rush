@@ -71,6 +71,7 @@ class GameEngine(
         wizardSummonCount = 0
         activeDebuffMessage = null
         hasRevivedThisGame = false
+        wizard.skinColor = prefs.wizardColor
         powerUpManager.reset()
         wizard.reset()
         tower.clear()

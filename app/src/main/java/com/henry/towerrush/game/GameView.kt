@@ -356,6 +356,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                         if (pair.first.contains(x, y)) {
                             prefs.wizardColor = pair.second
                             engine.wizard.skinColor = pair.second
+                            engine.state = GameState.START
                             return true
                         }
                     }
