@@ -2,11 +2,9 @@ package com.henry.towerrush.entities
 
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import com.henry.towerrush.powerups.PowerUpType
 import kotlin.math.PI
 import kotlin.math.cos
@@ -15,11 +13,12 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Mago fofo desenhado em Canvas com suporte a feitiços e entrega de poderes.
- * Coordenadas locais: pés em (0,0), cabeça para cima (y negativo), altura ~355.
+ * Mago Mascote do Tower Rush com máquina de estados de animações idle,
+ * reações a jogadas, nuvem flutuante própria e entrega mágica de poderes.
  */
 class Wizard {
     enum class Phase { HIDDEN, APPEARING, IDLE, CASTING_SPELL, LEAVING }
+    enum class IdleState { FLOAT, REST_ON_CLOUD, DRIFT_HORIZONTAL, WAND_SPARK, CELEBRATE, SURPRISED }
 
     var isActive: Boolean = false
     var x: Float = 0f
@@ -44,6 +43,11 @@ class Wizard {
     private var t = 0f        // segundos na fase atual
     private var clock = 0f    // segundos desde sempre (animações contínuas)
 
+    // Maquina de estados Idle do Mascote
+    var idleState: IdleState = IdleState.FLOAT
+    private var idleTimer = 0f
+    private var idleDuration = 5f
+
     // Feitiço / Entrega de Poder
     private var spellType: PowerUpType? = null
     private var spellTargetX = 0f
@@ -51,8 +55,8 @@ class Wizard {
     private var onSpellComplete: (() -> Unit)? = null
     private var spellTime = 0f
 
-    // partículas de magia
-    private val pCount = 80
+    // Partículas de magia
+    private val pCount = 90
     private val px = FloatArray(pCount)
     private val py = FloatArray(pCount)
     private val pvx = FloatArray(pCount)
@@ -80,14 +84,34 @@ class Wizard {
     private val path = Path()
     private val rect = RectF()
 
-    fun showOnMenu(cx: Float, cy: Float, wizardScale: Float) {
+    fun showAsMascot(cx: Float, cy: Float, mascotScale: Float) {
         isActive = true
         x = cx
         y = cy
-        scale = wizardScale
+        scale = mascotScale
         if (phase == Phase.HIDDEN) {
             phase = Phase.IDLE
             t = 0f
+            idleTimer = 0f
+        }
+    }
+
+    fun showOnMenu(cx: Float, cy: Float, wizardScale: Float) = showAsMascot(cx, cy, wizardScale)
+
+    fun celebrate() {
+        if (phase == Phase.IDLE) {
+            idleState = IdleState.CELEBRATE
+            idleTimer = 0f
+            idleDuration = 1.4f
+            burst(x, y - 180f * scale, 20, 7f * scale)
+        }
+    }
+
+    fun expressSurprise() {
+        if (phase == Phase.IDLE) {
+            idleState = IdleState.SURPRISED
+            idleTimer = 0f
+            idleDuration = 1.2f
         }
     }
 
@@ -134,6 +158,7 @@ class Wizard {
         currentCards = emptyList()
         phase = Phase.HIDDEN
         t = 0f
+        idleState = IdleState.FLOAT
         plife.fill(0f)
     }
 
@@ -173,9 +198,21 @@ class Wizard {
                 }
             }
         }
-        if (phase == Phase.IDLE && Random.nextInt(14) == 0) {
-            burst(x + 120f * scale, y - 255f * scale, 1, 3f * scale)
+
+        // Maquina de estados idle do Mascote
+        if (phase == Phase.IDLE) {
+            idleTimer += dt
+            if (idleTimer >= idleDuration) {
+                idleTimer = 0f
+                idleDuration = 4f + Random.nextFloat() * 5f
+                val states = IdleState.values()
+                idleState = states[Random.nextInt(states.size)]
+            }
+            if (Random.nextInt(14) == 0) {
+                burst(x + 120f * scale, y - 255f * scale, 1, 3f * scale)
+            }
         }
+
         for (i in 0 until pCount) {
             if (plife[i] <= 0f) continue
             px[i] += pvx[i]
@@ -206,7 +243,6 @@ class Wizard {
         }
 
         if (p < 0.35f) {
-            // Carga mágica se formando na varinha
             val grow = p / 0.35f
             val r = 24f * scale * grow
             fill.color = (180 shl 24) or (spellColor and 0x00FFFFFF)
@@ -215,13 +251,11 @@ class Wizard {
             canvas.drawCircle(wandX, wandY, r * 0.7f, fill)
             drawSparkleAt(canvas, wandX, wandY, r * 1.2f)
         } else {
-            // Projétil viajando da varinha até o alvo em arco parabólico
             val tFly = (p - 0.35f) / 0.60f
             val arcY = -120f * scale * sin(tFly * PI.toFloat())
             val currX = wandX + (spellTargetX - wandX) * tFly
             val currY = wandY + (spellTargetY - wandY) * tFly + arcY
 
-            // Rastro de faíscas
             if (Random.nextBoolean()) {
                 burst(currX, currY, 2, 4f * scale)
             }
@@ -232,7 +266,6 @@ class Wizard {
             canvas.drawCircle(currX, currY, 14f * scale, fill)
             drawSparkleAt(canvas, currX, currY, 22f * scale)
 
-            // Explosão de impacto no alvo ao chegar
             if (tFly > 0.90f) {
                 fill.color = (150 shl 24) or (spellColor and 0x00FFFFFF)
                 canvas.drawCircle(spellTargetX, spellTargetY, 60f * scale * (tFly - 0.90f) * 10f, fill)
@@ -249,12 +282,34 @@ class Wizard {
         return 1f + c3 * q * q * q + c1 * q * q
     }
 
+    private fun drawMascotCloud(canvas: Canvas) {
+        val cloudAlpha = 220
+        fill.color = Color.argb(cloudAlpha, 245, 240, 255)
+        rect.set(-90f, -5f, 90f, 35f)
+        canvas.drawOval(rect, fill)
+        rect.set(-65f, -30f, 0f, 25f)
+        canvas.drawOval(rect, fill)
+        rect.set(-10f, -40f, 65f, 25f)
+        canvas.drawOval(rect, fill)
+
+        val c1 = when (skinColor) {
+            "blue" -> 0x4400A8FF.toInt()
+            "purple" -> 0x447223B2.toInt()
+            else -> 0x44FFB6F0.toInt()
+        }
+        fill.color = c1
+        rect.set(-100f, 10f, 100f, 45f)
+        canvas.drawOval(rect, fill)
+    }
+
     private fun drawWizard(canvas: Canvas) {
         var s = 1f
         var rot = 0f
         var a = 1f
         var dy = 0f
         var wave = sin(clock * 3f) * 0.22f
+        var driftX = 0f
+
         when (phase) {
             Phase.APPEARING -> {
                 val p = (t / APPEAR_TIME).coerceIn(0f, 1f)
@@ -279,7 +334,30 @@ class Wizard {
                 wave = sin(clock * 16f) * 0.5f
                 drawMagicGlow(canvas, p)
             }
-            else -> {}
+            else -> {
+                // Modificadores das Animações Idle do Mascote
+                when (idleState) {
+                    IdleState.REST_ON_CLOUD -> {
+                        rot = 45f
+                        dy = 20f * scale
+                    }
+                    IdleState.DRIFT_HORIZONTAL -> {
+                        driftX = sin(clock * 2f) * 25f * scale
+                    }
+                    IdleState.CELEBRATE -> {
+                        dy = -sin(clock * 12f) * 18f * scale
+                        wave = sin(clock * 15f) * 0.5f
+                    }
+                    IdleState.SURPRISED -> {
+                        rot = -18f
+                        dy = -10f * scale
+                    }
+                    IdleState.WAND_SPARK -> {
+                        wave = sin(clock * 10f) * 0.4f
+                    }
+                    else -> {}
+                }
+            }
         }
         if (s <= 0.01f) return
 
@@ -292,10 +370,11 @@ class Wizard {
             )
         }
         canvas.save()
-        canvas.translate(x, y + dy + bob)
+        canvas.translate(x + driftX, y + dy + bob)
         canvas.scale(s * scale, s * scale * (1f + sin(clock * 2.4f) * 0.012f))
         canvas.rotate(rot, 0f, -170f)
 
+        drawMascotCloud(canvas)
         drawBody(canvas, wave)
 
         if (phase == Phase.IDLE || phase == Phase.CASTING_SPELL) {
@@ -391,11 +470,6 @@ class Wizard {
         }
         val gold = 0xFFF6C445.toInt()
         val skin = 0xFFFFD9BF.toInt()
-
-        // sombra no chão
-        fill.color = 0x33000000
-        rect.set(-85f, -10f, 85f, 12f)
-        canvas.drawOval(rect, fill)
 
         // pernas com meias listradas
         for (side in intArrayOf(-1, 1)) {

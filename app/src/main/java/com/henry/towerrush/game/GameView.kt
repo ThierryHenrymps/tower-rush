@@ -165,7 +165,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         engine.wizard.update()
         if (width > 0 && height > 0) {
             menuWizard.skinColor = prefs.wizardColor
-            menuWizard.showOnMenu(width.toFloat() * 0.80f, height.toFloat() * 0.58f, (width.toFloat() / 1080f) * 0.85f)
+            if (engine.state == GameState.PLAYING) {
+                menuWizard.showAsMascot(width.toFloat() * 0.84f, height.toFloat() * 0.35f, (width.toFloat() / 1080f) * 0.75f)
+            } else {
+                menuWizard.showOnMenu(width.toFloat() * 0.80f, height.toFloat() * 0.58f, (width.toFloat() / 1080f) * 0.85f)
+            }
             menuWizard.update()
         }
 
@@ -192,8 +196,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             soundManager.playBlockPlace()
             if (engine.lastWasPerfect) {
                 effects.spawnPerfect(placed)
+                engine.wizard.celebrate()
+                menuWizard.celebrate()
             } else if (engine.lastCutWidth > 1f) {
                 effects.spawnDebris(engine.lastCutX, engine.lastCutWidth, placed)
+                engine.wizard.expressSurprise()
+                menuWizard.expressSurprise()
             }
         }
     }
@@ -257,6 +265,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.PLAYING -> {
                 drawTower(canvas, h, engine.movingBlock)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
+                menuWizard.draw(canvas)
                 wizard.draw(canvas)
                 uiRenderer.drawHUD(canvas, w, engine.score, prefs.coins)
             }
@@ -270,7 +279,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 uiRenderer.drawGameOver(
                     canvas, w, h, engine.score, prefs.highScore,
-                    engine.hasRevivedThisGame, adMobManager.isRewardedLoaded(), adMobManager.isRewardedLoading()
+                    engine.hasRevivedThisGame, adMobManager.isRewardedLoaded(), adMobManager.isRewardedLoading(),
+                    frameTime
                 )
             }
             else -> {}
