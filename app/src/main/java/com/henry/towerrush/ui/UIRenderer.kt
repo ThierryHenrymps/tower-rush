@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -213,39 +214,88 @@ class UIRenderer(private val storeManager: StoreManager) {
         canvas.saveLayerAlpha(0f, 0f, width, height, (alpha * 255f).toInt().coerceIn(0, 255))
         canvas.translate(0f, (1f - alpha) * 40f * u)
 
-        if (debuffMessage != null) {
-            rect.set(width * 0.1f, height * 0.28f, width * 0.9f, height * 0.36f)
-            drawGlass(canvas, rect, 20f * u, 0xEE7B113A.toInt(), 0x88FFFFFF.toInt())
-            textPaint.typeface = boldFace
-            textPaint.color = Color.WHITE
-            textPaint.textSize = 26f * u
-            canvas.drawText(debuffMessage, width / 2f, rect.centerY() + 9f * u, textPaint)
+        val isCurse = debuffMessage != null
+
+        if (isCurse) {
+            // BANNER DE MALDIÇÃO SOMBRIA
+            rect.set(width * 0.08f, height * 0.22f, width * 0.92f, height * 0.33f)
+            drawGlass(canvas, rect, 28f * u, 0xEE4A061C.toInt(), 0xFFFF3366.toInt())
+
+            strokePaint.shader = null
+            strokePaint.color = 0xFFFF2255.toInt()
+            strokePaint.strokeWidth = 4f * u
+            canvas.drawRoundRect(rect, 28f * u, 28f * u, strokePaint)
+
+            textPaint.typeface = blackFace
+            textPaint.color = 0xFFFFD4E0.toInt()
+            textPaint.textSize = 28f * u
+            canvas.drawText(debuffMessage ?: "", width / 2f, rect.centerY() + 10f * u, textPaint)
+        } else {
+            // BANNER DE PODER MÁGICO
+            rect.set(width * 0.12f, height * 0.23f, width * 0.88f, height * 0.32f)
+            drawGlass(canvas, rect, 28f * u, 0xEE1D0944.toInt(), 0xFFFFE27A.toInt())
+            textPaint.typeface = blackFace
+            textPaint.color = 0xFFFFE27A.toInt()
+            textPaint.textSize = 30f * u
+            canvas.drawText("🧙‍♂️ ESCOLHA O SEU PODER MÁGICO!", width / 2f, rect.centerY() + 10f * u, textPaint)
         }
 
         val gap = width * 0.035f
         val n = cards.size
         val cardWidth = (width - gap * (n + 1)) / n
-        val cardHeight = cardWidth * 1.35f
-        val y = height * 0.42f
+        val cardHeight = cardWidth * 1.45f
+        val y = height * 0.38f
 
         cards.forEachIndexed { i, type ->
             val x = gap + i * (cardWidth + gap)
             val r = RectF(x, y, x + cardWidth, y + cardHeight)
             powerUpCardBounds.add(Pair(r, type))
-            drawGlass(canvas, r, 30f * u, 0xB3180A44.toInt(), 0x55FFFFFF)
 
-            textPaint.typeface = boldFace
+            val (bgColor, borderColor, iconSymbol, accentColor) = when {
+                isCurse -> Quadruple(0xCC2A061C.toInt(), 0xFFFF4466.toInt(), "⚠️", 0xFFFF4466.toInt())
+                type == PowerUpType.FREEZE || type == PowerUpType.EXTRA_LIFE ->
+                    Quadruple(0xCC09384E.toInt(), 0xFF00F0FF.toInt(), if (type == PowerUpType.FREEZE) "❄️" else "🛡️", 0xFF00F0FF.toInt())
+                type == PowerUpType.DOUBLE_COINS || type == PowerUpType.SCORE_BOOST || type == PowerUpType.SPEED_BOOST ->
+                    Quadruple(0xCC4E3E09.toInt(), 0xFFFFD700.toInt(), if (type == PowerUpType.DOUBLE_COINS) "🪙" else "⭐", 0xFFFFD700.toInt())
+                type == PowerUpType.MAGIC_BLOCK || type == PowerUpType.AUTO_PERFECT || type == PowerUpType.WIDEN_BASE ->
+                    Quadruple(0xCC4E0935.toInt(), 0xFFFF007F.toInt(), "✨", 0xFFFF007F.toInt())
+                else -> Quadruple(0xCC30094E.toInt(), 0xFF9B5DE5.toInt(), "🔮", 0xFF9B5DE5.toInt())
+            }
+
+            // Aura de brilho externo ao redor do card
+            strokePaint.shader = null
+            strokePaint.color = accentColor
+            strokePaint.alpha = 70
+            strokePaint.strokeWidth = 10f * u
+            canvas.drawRoundRect(r, 36f * u, 36f * u, strokePaint)
+
+            // Card principal glassmorphic
+            drawGlass(canvas, r, 36f * u, bgColor, borderColor)
+
+            // Badge de ícone
+            val iconY = r.top + 55f * u
+            fillPaint.color = (60 shl 24) or (accentColor and 0x00FFFFFF)
+            canvas.drawCircle(r.centerX(), iconY, 32f * u, fillPaint)
+            textPaint.textSize = 36f * u
+            canvas.drawText(iconSymbol, r.centerX(), iconY + 12f * u, textPaint)
+
+            // Título do card
+            textPaint.typeface = blackFace
             textPaint.color = Color.WHITE
-            textPaint.textSize = 34f * u
-            drawWrapped(canvas, type.title, r.centerX(), r.top + 72f * u, cardWidth - 40f * u, 40f * u)
+            textPaint.textSize = 30f * u
+            drawWrapped(canvas, type.title, r.centerX(), r.top + 115f * u, cardWidth - 30f * u, 34f * u)
+
+            // Descrição do card
             textPaint.typeface = mediumFace
             textPaint.color = 0xFFE0D2FF.toInt()
-            textPaint.textSize = 26f * u
-            drawWrapped(canvas, type.description, r.centerX(), r.top + 160f * u, cardWidth - 44f * u, 34f * u)
+            textPaint.textSize = 24f * u
+            drawWrapped(canvas, type.description, r.centerX(), r.top + 185f * u, cardWidth - 36f * u, 30f * u)
         }
         textPaint.color = Color.WHITE
         canvas.restore()
     }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private fun drawWrapped(canvas: Canvas, text: String, cx: Float, y: Float, maxW: Float, lineH: Float) {
         var line = ""
@@ -265,19 +315,67 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     // ------------------------------------------------------------------ game over
 
-    fun drawGameOver(
-        canvas: Canvas, width: Float, height: Float, score: Int, high: Int,
-        hasRevived: Boolean, adLoaded: Boolean, adLoading: Boolean
-    ) {
+    private fun drawVolumetricClouds(canvas: Canvas, width: Float, height: Float, time: Long) {
         val u = width / 941f
-        val bgShader = LinearGradient(
+        val t = time / 1000f
+
+        // Gradiente do céu entre as nuvens
+        val skyGrad = LinearGradient(
             0f, 0f, 0f, height,
-            intArrayOf(0xDD3A0A18.toInt(), 0xEE7A1528.toInt(), 0xDD1E040A.toInt()),
-            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(0xFF0F0535.toInt(), 0xFF350B48.toInt(), 0xFF7A1528.toInt()),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
         )
-        fillPaint.shader = bgShader
+        fillPaint.shader = skyGrad
         canvas.drawRect(0f, 0f, width, height, fillPaint)
         fillPaint.shader = null
+
+        // Iluminação suave atrás das nuvens
+        glowShader = RadialGradient(
+            width * 0.5f, height * 0.38f, width * 0.85f,
+            intArrayOf(0x66FF7B9C.toInt(), 0x33B58CFF.toInt(), 0x00000000),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+        )
+        fillPaint.shader = glowShader
+        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        fillPaint.shader = null
+
+        // Camada 1 de nuvens (Nuvens superiores profundas)
+        fillPaint.color = 0x35FFFFFF
+        val c1Shift = (sin(t * 0.4f) * 25f * u)
+        rect2.set(-80f * u + c1Shift, -50f * u, width * 0.48f + c1Shift, 180f * u)
+        canvas.drawOval(rect2, fillPaint)
+        rect2.set(width * 0.36f + c1Shift, -70f * u, width * 0.86f + c1Shift, 160f * u)
+        canvas.drawOval(rect2, fillPaint)
+        rect2.set(width * 0.66f + c1Shift, -40f * u, width * 1.16f + c1Shift, 190f * u)
+        canvas.drawOval(rect2, fillPaint)
+
+        // Camada 2 de nuvens (Nuvens inferiores macias volumétricas)
+        fillPaint.color = 0x55F2E6FF.toInt()
+        val c2Shift = (cos(t * 0.3f) * 35f * u)
+        rect2.set(-110f * u + c2Shift, height - 190f * u, width * 0.52f + c2Shift, height + 90f * u)
+        canvas.drawOval(rect2, fillPaint)
+        rect2.set(width * 0.38f + c2Shift, height - 230f * u, width * 0.92f + c2Shift, height + 100f * u)
+        canvas.drawOval(rect2, fillPaint)
+        rect2.set(width * 0.70f + c2Shift, height - 170f * u, width * 1.20f + c2Shift, height + 80f * u)
+        canvas.drawOval(rect2, fillPaint)
+
+        // Partículas brilhantes flutuando entre as nuvens
+        for (i in 0 until 14) {
+            val sparkX = (width * ((i * 0.08f + t * 0.035f) % 1.0f))
+            val sparkY = (height * 0.15f + sin(t + i * 1.5f) * height * 0.28f)
+            val sparkAlpha = (110 + 130 * sin(t * 2.8f + i)).toInt().coerceIn(0, 255)
+            fillPaint.color = (sparkAlpha shl 24) or 0x00FFE27A
+            canvas.drawCircle(sparkX, sparkY, 4.5f * u + sin(t * 3.5f + i) * 2f * u, fillPaint)
+        }
+    }
+
+    fun drawGameOver(
+        canvas: Canvas, width: Float, height: Float, score: Int, high: Int,
+        hasRevived: Boolean, adLoaded: Boolean, adLoading: Boolean,
+        time: Long = 0L
+    ) {
+        val u = width / 941f
+        drawVolumetricClouds(canvas, width, height, time)
 
         rect.set(width * 0.5f - 410f * u, height * 0.5f - 450f * u, width * 0.5f + 410f * u, height * 0.5f + 450f * u)
         drawGlass(canvas, rect, 56f * u, 0xE62A0D18.toInt(), 0x88FFAAAA.toInt())
@@ -319,6 +417,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
             fillPaint.color = if (adLoaded) 0xFF991530.toInt() else 0xFF552233.toInt()
             canvas.drawRoundRect(reviveButtonBounds, btnH / 2f, btnH / 2f, fillPaint)
+            strokePaint.shader = null
             strokePaint.color = 0xAAFFFFFF.toInt()
             strokePaint.strokeWidth = 3.5f * u
             canvas.drawRoundRect(reviveButtonBounds, btnH / 2f, btnH / 2f, strokePaint)
@@ -344,6 +443,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
         fillPaint.color = 0x33FFFFFF
         canvas.drawRoundRect(gameOverRestartButtonBounds, restH / 2f, restH / 2f, fillPaint)
+        strokePaint.shader = null
         strokePaint.color = 0x55FFFFFF
         strokePaint.strokeWidth = 3f * u
         canvas.drawRoundRect(gameOverRestartButtonBounds, restH / 2f, restH / 2f, strokePaint)

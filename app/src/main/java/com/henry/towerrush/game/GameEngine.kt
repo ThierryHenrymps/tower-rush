@@ -241,13 +241,18 @@ class GameEngine(
     }
 
     fun selectPowerUp(type: PowerUpType) {
-        powerUpManager.applyPowerUp(type) { bonus ->
-            score += bonus
+        val top = tower.getTopBlock()
+        val targetX = screenWidth / 2f
+        val targetY = top?.y ?: (screenHeight * 0.7f)
+
+        wizard.castSpell(type, targetX, targetY) {
+            powerUpManager.applyPowerUp(type) { bonus ->
+                score += bonus
+            }
+            activeDebuffMessage = null
+            spawnNextBlock()
+            state = GameState.PLAYING
         }
-        activeDebuffMessage = null
-        wizard.dismiss()
-        state = GameState.PLAYING
-        spawnNextBlock()
     }
 
     fun reviveGame() {

@@ -2,9 +2,11 @@ package com.henry.towerrush.entities
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import com.henry.towerrush.powerups.PowerUpType
 import kotlin.math.PI
 import kotlin.math.cos
@@ -13,12 +15,11 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Mago fofo desenhado em Canvas. Aparece com uma explosão de magia, fica flutuando
- * enquanto o jogador escolhe o power-up e sai girando em uma nuvem de faíscas.
+ * Mago fofo desenhado em Canvas com suporte a feitiços e entrega de poderes.
  * Coordenadas locais: pés em (0,0), cabeça para cima (y negativo), altura ~355.
  */
 class Wizard {
-    enum class Phase { HIDDEN, APPEARING, IDLE, LEAVING }
+    enum class Phase { HIDDEN, APPEARING, IDLE, CASTING_SPELL, LEAVING }
 
     var isActive: Boolean = false
     var x: Float = 0f
@@ -43,8 +44,15 @@ class Wizard {
     private var t = 0f        // segundos na fase atual
     private var clock = 0f    // segundos desde sempre (animações contínuas)
 
+    // Feitiço / Entrega de Poder
+    private var spellType: PowerUpType? = null
+    private var spellTargetX = 0f
+    private var spellTargetY = 0f
+    private var onSpellComplete: (() -> Unit)? = null
+    private var spellTime = 0f
+
     // partículas de magia
-    private val pCount = 70
+    private val pCount = 80
     private val px = FloatArray(pCount)
     private val py = FloatArray(pCount)
     private val pvx = FloatArray(pCount)
@@ -94,6 +102,20 @@ class Wizard {
         burst(x, y - 170f * scale, 36, 9f * scale)
     }
 
+    fun castSpell(type: PowerUpType, targetX: Float, targetY: Float, onComplete: () -> Unit) {
+        if (phase == Phase.HIDDEN) {
+            onComplete()
+            return
+        }
+        spellType = type
+        spellTargetX = targetX
+        spellTargetY = targetY
+        onSpellComplete = onComplete
+        spellTime = 0f
+        phase = Phase.CASTING_SPELL
+        burst(x + 120f * scale, y - 255f * scale, 25, 8f * scale)
+    }
+
     fun dismiss() {
         if (phase == Phase.HIDDEN) {
             isActive = false
@@ -141,9 +163,17 @@ class Wizard {
             t += dt
             if (phase == Phase.APPEARING && t >= APPEAR_TIME) { phase = Phase.IDLE; t = 0f }
             else if (phase == Phase.LEAVING && t >= LEAVE_TIME) { phase = Phase.HIDDEN; t = 0f }
+            else if (phase == Phase.CASTING_SPELL) {
+                spellTime += dt
+                if (spellTime >= SPELL_TIME) {
+                    val cb = onSpellComplete
+                    onSpellComplete = null
+                    cb?.invoke()
+                    dismiss()
+                }
+            }
         }
         if (phase == Phase.IDLE && Random.nextInt(14) == 0) {
-            // faíscas suaves saindo da varinha
             burst(x + 120f * scale, y - 255f * scale, 1, 3f * scale)
         }
         for (i in 0 until pCount) {
@@ -158,7 +188,56 @@ class Wizard {
 
     fun draw(canvas: Canvas) {
         if (phase != Phase.HIDDEN) drawWizard(canvas)
+        drawSpellProjectile(canvas)
         drawParticles(canvas)
+    }
+
+    private fun drawSpellProjectile(canvas: Canvas) {
+        if (phase != Phase.CASTING_SPELL) return
+        val p = (spellTime / SPELL_TIME).coerceIn(0f, 1f)
+        val wandX = x + 120f * scale
+        val wandY = y - 255f * scale
+
+        val spellColor = when (spellType) {
+            PowerUpType.FREEZE, PowerUpType.EXTRA_LIFE -> 0xFF00F0FF.toInt()
+            PowerUpType.DOUBLE_COINS, PowerUpType.SCORE_BOOST, PowerUpType.SPEED_BOOST -> 0xFFFFD700.toInt()
+            PowerUpType.MAGIC_BLOCK, PowerUpType.AUTO_PERFECT, PowerUpType.WIDEN_BASE -> 0xFFFF007F.toInt()
+            else -> 0xFF9B5DE5.toInt()
+        }
+
+        if (p < 0.35f) {
+            // Carga mágica se formando na varinha
+            val grow = p / 0.35f
+            val r = 24f * scale * grow
+            fill.color = (180 shl 24) or (spellColor and 0x00FFFFFF)
+            canvas.drawCircle(wandX, wandY, r * 1.4f, fill)
+            fill.color = Color.WHITE
+            canvas.drawCircle(wandX, wandY, r * 0.7f, fill)
+            drawSparkleAt(canvas, wandX, wandY, r * 1.2f)
+        } else {
+            // Projétil viajando da varinha até o alvo em arco parabólico
+            val tFly = (p - 0.35f) / 0.60f
+            val arcY = -120f * scale * sin(tFly * PI.toFloat())
+            val currX = wandX + (spellTargetX - wandX) * tFly
+            val currY = wandY + (spellTargetY - wandY) * tFly + arcY
+
+            // Rastro de faíscas
+            if (Random.nextBoolean()) {
+                burst(currX, currY, 2, 4f * scale)
+            }
+
+            fill.color = (200 shl 24) or (spellColor and 0x00FFFFFF)
+            canvas.drawCircle(currX, currY, 28f * scale, fill)
+            fill.color = Color.WHITE
+            canvas.drawCircle(currX, currY, 14f * scale, fill)
+            drawSparkleAt(canvas, currX, currY, 22f * scale)
+
+            // Explosão de impacto no alvo ao chegar
+            if (tFly > 0.90f) {
+                fill.color = (150 shl 24) or (spellColor and 0x00FFFFFF)
+                canvas.drawCircle(spellTargetX, spellTargetY, 60f * scale * (tFly - 0.90f) * 10f, fill)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- desenho
@@ -184,6 +263,12 @@ class Wizard {
                 rot = (1f - p) * -20f
                 wave = sin(clock * 14f) * 0.45f * (1f - p) + sin(clock * 3f) * 0.22f * p
                 drawMagicGlow(canvas, p)
+            }
+            Phase.CASTING_SPELL -> {
+                val p = (t / SPELL_TIME).coerceIn(0f, 1f)
+                wave = sin(clock * 18f) * 0.6f
+                rot = sin(p * PI.toFloat()) * -15f
+                drawMagicGlow(canvas, 1f)
             }
             Phase.LEAVING -> {
                 val p = (t / LEAVE_TIME).coerceIn(0f, 1f)
@@ -213,7 +298,7 @@ class Wizard {
 
         drawBody(canvas, wave)
 
-        if (phase == Phase.IDLE) {
+        if (phase == Phase.IDLE || phase == Phase.CASTING_SPELL) {
             for (i in 0 until 5) {
                 val ang = clock * 0.9f + i * 1.2566f
                 val sx = cos(ang) * (150f + 12f * sin(clock * 2f + i))
@@ -460,5 +545,6 @@ class Wizard {
     private companion object {
         const val APPEAR_TIME = 1.0f
         const val LEAVE_TIME = 0.85f
+        const val SPELL_TIME = 0.95f
     }
 }
