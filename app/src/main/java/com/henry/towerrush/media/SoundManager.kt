@@ -10,17 +10,29 @@ class SoundManager(context: Context) {
     private var newRecordPlayer: MediaPlayer? = null
     private var magicPlayer: MediaPlayer? = null
 
-    fun startBackgroundMusic() {
+    fun startBackgroundMusic(initialVolume: Float = 0.4f) {
         try {
+            val v = initialVolume.coerceIn(0f, 1f)
             if (bgPlayer == null) {
                 bgPlayer = MediaPlayer.create(appContext, R.raw.background_music).apply {
                     isLooping = true
-                    setVolume(0.4f, 0.4f)
+                    setVolume(v, v)
                     start()
                 }
             } else if (!bgPlayer!!.isPlaying) {
+                bgPlayer?.setVolume(v, v)
                 bgPlayer?.start()
             }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun setMusicVolume(vol: Float) {
+        val v = vol.coerceIn(0f, 1f)
+        try {
+            bgPlayer?.setVolume(v, v)
+            newRecordPlayer?.setVolume(v, v)
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -63,13 +75,14 @@ class SoundManager(context: Context) {
         } catch (e: Exception) {}
     }
 
-    fun playNewRecord() {
+    fun playNewRecord(initialVolume: Float = 0.7f) {
         stopBackgroundMusic()
         try {
+            val v = initialVolume.coerceIn(0f, 1f)
             newRecordPlayer?.release()
             newRecordPlayer = MediaPlayer.create(appContext, R.raw.new_record).apply {
                 isLooping = true
-                setVolume(0.7f, 0.7f)
+                setVolume(v, v)
                 start()
             }
         } catch (e: Exception) {

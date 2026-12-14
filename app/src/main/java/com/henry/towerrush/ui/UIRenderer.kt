@@ -37,13 +37,18 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     val storeButtonBounds = RectF()
     val settingsButtonBounds = RectF()
+    val wizardSkinButtonBounds = RectF()
     val botRankingButtonBounds = RectF()
     val botRankingCloseBounds = RectF()
+    val settingsCloseBounds = RectF()
+    val wizardSkinCloseBounds = RectF()
+    val volumeSliderBounds = RectF()
     val reviveButtonBounds = RectF()
     val gameOverRestartButtonBounds = RectF()
     val powerUpCardBounds = mutableListOf<Pair<RectF, PowerUpType>>()
     val storeCardBounds = mutableListOf<Pair<RectF, Theme>>()
     val storeCloseBounds = RectF()
+    val wizardSkinCardBounds = mutableListOf<Pair<RectF, String>>()
     private val storeRects = Array(16) { RectF() }
 
     private var logo: Bitmap? = null
@@ -80,6 +85,13 @@ class UIRenderer(private val storeManager: StoreManager) {
         settingsButtonBounds.set(rect)
         drawGlass(canvas, rect, 28f * u)
         drawGear(canvas, rect.centerX(), rect.centerY(), 30f * u)
+
+        // Menu de skin do mago (ao lado de configurações, canto superior direito)
+        rect.set(676f * u, 40f * u, 782f * u, 146f * u)
+        wizardSkinButtonBounds.set(rect)
+        drawGlass(canvas, rect, 28f * u)
+        textPaint.textSize = 36f * u
+        canvas.drawText("🧙‍♂️", rect.centerX(), rect.centerY() + 13f * u, textPaint)
 
         // Logo
         val bob = sin(time / 900.0).toFloat() * 6f * u
@@ -584,6 +596,117 @@ class UIRenderer(private val storeManager: StoreManager) {
             textPaint.textAlign = Paint.Align.RIGHT
             textPaint.typeface = boldFace
             canvas.drawText("${comp.score} pts", rect.right - 30f * u, rect.centerY() + 10f * u, textPaint)
+        }
+        textPaint.textAlign = Paint.Align.CENTER
+    }
+
+    fun drawSettings(canvas: Canvas, width: Float, height: Float, currentVolume: Float) {
+        val u = width / 941f
+        fillPaint.color = 0xB0090320.toInt()
+        canvas.drawRect(0f, 0f, width, height, fillPaint)
+
+        settingsCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
+        drawGlass(canvas, settingsCloseBounds, 28f * u)
+        strokePaint.shader = null
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = 6f * u
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        canvas.drawLine(62f * u, 78f * u, 94f * u, 110f * u, strokePaint)
+        canvas.drawLine(94f * u, 78f * u, 62f * u, 110f * u, strokePaint)
+        strokePaint.strokeCap = Paint.Cap.BUTT
+
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.typeface = blackFace
+        textPaint.textSize = 48f * u
+        canvas.drawText("CONFIGURAÇÕES", width / 2f, 115f * u, textPaint)
+
+        rect.set(60f * u, 240f * u, width - 60f * u, 480f * u)
+        drawGlass(canvas, rect, 36f * u, 0xB3180A44.toInt(), 0x55FFFFFF)
+
+        textPaint.typeface = boldFace
+        textPaint.color = Color.WHITE
+        textPaint.textSize = 36f * u
+        canvas.drawText("Volume da Música", width / 2f, rect.top + 70f * u, textPaint)
+
+        volumeSliderBounds.set(rect.left + 60f * u, rect.top + 130f * u, rect.right - 60f * u, rect.top + 170f * u)
+        fillPaint.color = 0x44FFFFFF
+        canvas.drawRoundRect(volumeSliderBounds, volumeSliderBounds.height() / 2f, volumeSliderBounds.height() / 2f, fillPaint)
+
+        val fillW = volumeSliderBounds.width() * currentVolume.coerceIn(0f, 1f)
+        rect2.set(volumeSliderBounds.left, volumeSliderBounds.top, volumeSliderBounds.left + fillW, volumeSliderBounds.bottom)
+        fillPaint.color = 0xFF9BFFC9.toInt()
+        canvas.drawRoundRect(rect2, volumeSliderBounds.height() / 2f, volumeSliderBounds.height() / 2f, fillPaint)
+
+        val thumbX = volumeSliderBounds.left + fillW
+        fillPaint.color = Color.WHITE
+        canvas.drawCircle(thumbX, volumeSliderBounds.centerY(), 24f * u, fillPaint)
+
+        textPaint.typeface = boldFace
+        textPaint.color = 0xFFE0D2FF.toInt()
+        textPaint.textSize = 32f * u
+        val percent = (currentVolume * 100f).toInt()
+        canvas.drawText("$percent%", width / 2f, rect.top + 210f * u, textPaint)
+    }
+
+    fun drawWizardSkinMenu(canvas: Canvas, width: Float, height: Float, selectedColor: String) {
+        wizardSkinCardBounds.clear()
+        val u = width / 941f
+        fillPaint.color = 0xB0090320.toInt()
+        canvas.drawRect(0f, 0f, width, height, fillPaint)
+
+        wizardSkinCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
+        drawGlass(canvas, wizardSkinCloseBounds, 28f * u)
+        strokePaint.shader = null
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = 6f * u
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        canvas.drawLine(62f * u, 78f * u, 94f * u, 110f * u, strokePaint)
+        canvas.drawLine(94f * u, 78f * u, 62f * u, 110f * u, strokePaint)
+        strokePaint.strokeCap = Paint.Cap.BUTT
+
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.typeface = blackFace
+        textPaint.textSize = 48f * u
+        canvas.drawText("COR DO MAGO", width / 2f, 115f * u, textPaint)
+        textPaint.typeface = mediumFace
+        textPaint.textSize = 24f * u
+        textPaint.color = 0xFFD9C8FF.toInt()
+        canvas.drawText("Escolha a cor da vestimenta", width / 2f, 155f * u, textPaint)
+
+        val skins = listOf(
+            Triple("red", "Vermelho (Padrão)", 0xFFE8453C.toInt()),
+            Triple("blue", "Azul Místico", 0xFF3C7BE8.toInt()),
+            Triple("purple", "Roxo Arcano", 0xFF9B3BF0.toInt())
+        )
+
+        val top = 220f * u
+        val cardH = 150f * u
+        val margin = 50f * u
+        val w = width - margin * 2f
+
+        skins.forEachIndexed { index, skin ->
+            val ry = top + index * (cardH + 20f * u)
+            rect.set(margin, ry, margin + w, ry + cardH)
+            wizardSkinCardBounds.add(Pair(rect, skin.first))
+
+            val isSelected = skin.first == selectedColor
+            drawGlass(canvas, rect, 30f * u, if (isSelected) 0xCC3D1C8C.toInt() else 0xB3180A44.toInt(), if (isSelected) 0xFFFFE27A.toInt() else 0x38FFFFFF)
+
+            fillPaint.color = skin.third
+            canvas.drawCircle(rect.left + 70f * u, rect.centerY(), 36f * u, fillPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.typeface = boldFace
+            textPaint.color = if (isSelected) 0xFFFFE27A.toInt() else Color.WHITE
+            textPaint.textSize = 34f * u
+            canvas.drawText(skin.second, rect.left + 130f * u, rect.centerY() + 11f * u, textPaint)
+
+            if (isSelected) {
+                textPaint.textAlign = Paint.Align.RIGHT
+                textPaint.color = 0xFF9BFFC9.toInt()
+                textPaint.textSize = 28f * u
+                canvas.drawText("SELECIONADO", rect.right - 35f * u, rect.centerY() + 10f * u, textPaint)
+            }
         }
         textPaint.textAlign = Paint.Align.CENTER
     }

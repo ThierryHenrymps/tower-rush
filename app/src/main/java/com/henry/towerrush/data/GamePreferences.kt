@@ -13,6 +13,8 @@ class GamePreferences(context: Context) {
         private const val KEY_SELECTED_THEME = "selected_theme"
         private const val KEY_UNLOCKED_THEMES = "unlocked_themes"
         private const val KEY_COMPLETED_MATCHES = "completed_matches"
+        private const val KEY_MUSIC_VOLUME = "music_volume"
+        private const val KEY_WIZARD_COLOR = "wizard_color"
     }
 
     var highScore: Int
@@ -32,6 +34,14 @@ class GamePreferences(context: Context) {
     var completedMatchesCount: Int
         get() = prefs.getInt(KEY_COMPLETED_MATCHES, 0)
         set(value) = prefs.edit().putInt(KEY_COMPLETED_MATCHES, value).apply()
+
+    var musicVolume: Float
+        get() = prefs.getFloat(KEY_MUSIC_VOLUME, 0.4f)
+        set(value) = prefs.edit().putFloat(KEY_MUSIC_VOLUME, value.coerceIn(0f, 1f)).apply()
+
+    var wizardColor: String
+        get() = prefs.getString(KEY_WIZARD_COLOR, "red") ?: "red"
+        set(value) = prefs.edit().putString(KEY_WIZARD_COLOR, value).apply()
 
     fun getUnlockedThemes(): Set<String> {
         return prefs.getStringSet(KEY_UNLOCKED_THEMES, setOf("candy", "aurora")) ?: setOf("candy", "aurora")

@@ -66,7 +66,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     override fun surfaceCreated(holder: SurfaceHolder) {
         engine.setup(width.toFloat(), height.toFloat())
         startTimeMs = SystemClock.uptimeMillis()
-        soundManager.startBackgroundMusic()
+        soundManager.startBackgroundMusic(prefs.musicVolume)
+        engine.wizard.skinColor = prefs.wizardColor
         isRunning = true
         gameThread = Thread(this)
         gameThread?.start()
@@ -116,6 +117,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     private fun update() {
+        engine.wizard.skinColor = prefs.wizardColor
         engine.update()
         frameTime = SystemClock.uptimeMillis() - startTimeMs
 
@@ -160,7 +162,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         engine.wizard.update()
 
         // transição suave entre o mundo roxo do menu e o degradê da partida
-        val blendTarget = if (engine.state == GameState.START || engine.state == GameState.STORE || engine.state == GameState.BOT_RANKING || engine.state == GameState.NEW_RECORD) 0f else 1f
+        val blendTarget = if (engine.state == GameState.START || engine.state == GameState.STORE || engine.state == GameState.BOT_RANKING || engine.state == GameState.SETTINGS || engine.state == GameState.WIZARD_SKIN || engine.state == GameState.NEW_RECORD) 0f else 1f
         gameBlend += (blendTarget - gameBlend) * 0.07f
         if (abs(blendTarget - gameBlend) < 0.002f) gameBlend = blendTarget
 
@@ -370,8 +372,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 soundManager.stopNewRecord()
                 soundManager.startBackgroundMusic()
                 prefs.completedMatchesCount++
-                if (prefs.completedMatchesCount % 5 == 0 && adMobManager.isInterstitialLoaded()) {
+                if (prefs.completedMatchesCount >= 4 && adMobManager.isInterstitialLoaded()) {
                     adMobManager.showInterstitialAd(context as Activity) {
+                        prefs.completedMatchesCount = 0
                         engine.state = GameState.START
                     }
                 } else {

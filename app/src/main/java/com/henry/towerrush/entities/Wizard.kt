@@ -24,6 +24,7 @@ class Wizard {
     var x: Float = 0f
     var y: Float = 0f          // posição dos pés
     var scale: Float = 1f
+    var skinColor: String = "red" // "red", "blue", "purple"
     var currentCards: List<PowerUpType> = emptyList()
     var phase: Phase = Phase.HIDDEN
         private set
@@ -269,8 +270,11 @@ class Wizard {
     }
 
     private fun drawBody(canvas: Canvas, wave: Float) {
-        val red = 0xFFE8453C.toInt()
-        val darkRed = 0xFFB92E33.toInt()
+        val (red, darkRed, shadow1, shadow2) = when (skinColor) {
+            "blue" -> listOf(0xFF3C7BE8.toInt(), 0xFF2A5FB9.toInt(), 0x55205590.toInt(), 0x66205590.toInt())
+            "purple" -> listOf(0xFF9B3BF0.toInt(), 0xFF7223B2.toInt(), 0x55451B78.toInt(), 0x66451B78.toInt())
+            else -> listOf(0xFFE8453C.toInt(), 0xFFB92E33.toInt(), 0x55902028.toInt(), 0x66902028.toInt())
+        }
         val gold = 0xFFF6C445.toInt()
         val skin = 0xFFFFD9BF.toInt()
 
@@ -312,7 +316,7 @@ class Wizard {
         path.quadTo(100f, -90f, 114f, -34f)
         path.quadTo(76f, -23f, 36f, -18f)
         path.close()
-        fill.color = 0x55902028
+        fill.color = shadow1
         canvas.drawPath(path, fill)
 
         // camisa listrada
@@ -416,7 +420,7 @@ class Wizard {
         path.quadTo(48f, -234f, 22f, -236f)
         path.quadTo(44f, -300f, 52f, -356f)
         path.close()
-        fill.color = 0x66902028
+        fill.color = shadow2
         canvas.drawPath(path, fill)
         fill.color = gold
         drawStar(canvas, -6f, -288f, 25f, -0.2f)

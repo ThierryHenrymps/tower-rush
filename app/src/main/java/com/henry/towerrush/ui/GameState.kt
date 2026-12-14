@@ -7,6 +7,8 @@ enum class GameState {
     WIZARD_SELECTION,
     STORE,
     BOT_RANKING,
+    WIZARD_SKIN,
+    SETTINGS,
     NEW_RECORD,
     GAME_OVER
 }

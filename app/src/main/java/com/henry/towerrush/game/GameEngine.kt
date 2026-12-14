@@ -65,7 +65,7 @@ class GameEngine(
     fun startNewGame() {
         score = 0
         stackCount = 0
-        moveSpeed = 8f * speedUnit
+        moveSpeed = INITIAL_MOVE_SPEED * speedUnit
         placementCount = 0
         lastPlacedBlock = null
         wizardSummonCount = 0
@@ -268,6 +268,7 @@ class GameEngine(
     }
 
     private companion object {
+        const val INITIAL_MOVE_SPEED = 9.2f
         const val ZOOM = 1.9f
         // blocos maiores => trajeto menor; a velocidade é reduzida para manter o mesmo ritmo
         const val SPEED_SCALE = 0.55f
