@@ -714,26 +714,26 @@ class UIRenderer(private val storeManager: StoreManager) {
 
         skins.forEachIndexed { index, skin ->
             val ry = top + index * (cardH + 20f * u)
-            rect.set(margin, ry, margin + w, ry + cardH)
-            wizardSkinCardBounds.add(Pair(rect, skin.first))
+            val cardRect = RectF(margin, ry, margin + w, ry + cardH)
+            wizardSkinCardBounds.add(Pair(cardRect, skin.first))
 
             val isSelected = skin.first == selectedColor
-            drawGlass(canvas, rect, 30f * u, if (isSelected) 0xCC3D1C8C.toInt() else 0xB3180A44.toInt(), if (isSelected) 0xFFFFE27A.toInt() else 0x38FFFFFF)
+            drawGlass(canvas, cardRect, 30f * u, if (isSelected) 0xCC3D1C8C.toInt() else 0xB3180A44.toInt(), if (isSelected) 0xFFFFE27A.toInt() else 0x38FFFFFF)
 
             fillPaint.color = skin.third
-            canvas.drawCircle(rect.left + 70f * u, rect.centerY(), 36f * u, fillPaint)
+            canvas.drawCircle(cardRect.left + 70f * u, cardRect.centerY(), 36f * u, fillPaint)
 
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.typeface = boldFace
             textPaint.color = if (isSelected) 0xFFFFE27A.toInt() else Color.WHITE
             textPaint.textSize = 34f * u
-            canvas.drawText(skin.second, rect.left + 130f * u, rect.centerY() + 11f * u, textPaint)
+            canvas.drawText(skin.second, cardRect.left + 130f * u, cardRect.centerY() + 11f * u, textPaint)
 
             if (isSelected) {
                 textPaint.textAlign = Paint.Align.RIGHT
                 textPaint.color = 0xFF9BFFC9.toInt()
                 textPaint.textSize = 28f * u
-                canvas.drawText("SELECIONADO", rect.right - 35f * u, rect.centerY() + 10f * u, textPaint)
+                canvas.drawText("SELECIONADO", cardRect.right - 35f * u, cardRect.centerY() + 10f * u, textPaint)
             }
         }
         textPaint.textAlign = Paint.Align.CENTER

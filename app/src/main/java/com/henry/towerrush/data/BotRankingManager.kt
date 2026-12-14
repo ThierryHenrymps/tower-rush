@@ -24,13 +24,13 @@ class BotRankingManager(context: Context) {
         private const val KEY_LAST_MATCH_ID = "last_match_id"
     }
 
-    private val botTemplates = listOf(
-        Pair("CyberMaster", 1.05f),
-        Pair("TowerLegend", 0.95f),
-        Pair("DeepStack", 0.85f),
-        Pair("PixelKing", 0.75f),
-        Pair("ShadowKnight", 0.65f),
-        Pair("QuickStack", 0.55f)
+    private val botConfig = listOf(
+        Pair("CyberMaster", 0.95f to 28),
+        Pair("TowerLegend", 0.85f to 22),
+        Pair("DeepStack", 0.75f to 16),
+        Pair("PixelKing", 0.65f to 11),
+        Pair("ShadowKnight", 0.55f to 7),
+        Pair("QuickStack", 0.45f to 3)
     )
 
     var protectionMatchesRemaining: Int
@@ -94,19 +94,17 @@ class BotRankingManager(context: Context) {
     fun getCompetitors(playerHighScoreHint: Int = 0): List<Competitor> {
         checkDailyReset()
 
-        // Utiliza ESTRITAMENTE o melhor resultado do dia do jogador
         val playerBestToday = dailyBestScore
-        val baseForBots = if (playerBestToday > 0) playerBestToday else 45
+        val baseScore = playerBestToday
         val list = mutableListOf<Competitor>()
 
-        botTemplates.forEachIndexed { index, template ->
-            val variance = 0.9f + (index * 0.025f)
-            val botScore = (baseForBots * template.second * variance).toInt().coerceAtLeast(20)
-            list.add(Competitor(template.first, botScore, false))
+        botConfig.forEach { (name, config) ->
+            val (ratio, minOffset) = config
+            val botScore = max(minOffset, (baseScore * ratio).toInt() + minOffset)
+            list.add(Competitor(name, botScore, false))
         }
 
         list.add(Competitor("Você", playerBestToday, true))
-
         list.sortByDescending { it.score }
 
         if (protectionMatchesRemaining > 0) {
@@ -114,7 +112,7 @@ class BotRankingManager(context: Context) {
             if (playerIndex > 0) {
                 val firstBot = list[0]
                 val playerScore = list.find { it.isPlayer }!!.score
-                firstBot.score = max(10, playerScore - (4..12).random())
+                firstBot.score = max(5, playerScore - 4)
                 list.sortByDescending { it.score }
             }
         }
