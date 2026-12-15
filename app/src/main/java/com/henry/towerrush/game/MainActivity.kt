@@ -1,21 +1,53 @@
 package com.henry.towerrush.game
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 
 class MainActivity : Activity() {
 
     private lateinit var gameView: GameView
 
+    @Suppress("DEPRECATION") // APIs de janela ainda necessárias no Android 11–14
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Desenha em tela cheia (edge-to-edge): o SurfaceView cobre também a área do notch /
+        // câmera e das barras do sistema. Antes, a janela aplicava o recuo do recorte da tela
+        // e essa faixa aparecia como uma barra vazia (fundo da janela) no topo.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+
         gameView = GameView(this)
         setContentView(gameView)
         hideSystemUI()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // após anúncios/diálogos as barras podem voltar: esconde de novo
+        if (hasFocus) hideSystemUI()
     }
 
     @Suppress("DEPRECATION")

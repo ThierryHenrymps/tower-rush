@@ -52,6 +52,21 @@ class UIRenderer(private val storeManager: StoreManager) {
     val wizardSkinCardBounds = mutableListOf<Pair<RectF, String>>()
     private val storeRects = Array(16) { RectF() }
 
+    // Quanto a tela se estende além da área de conteúdo (para fundos em tela cheia).
+    private var bleedL = 0f
+    private var bleedT = 0f
+    private var bleedR = 0f
+    private var bleedB = 0f
+
+    fun setBleed(left: Float, top: Float, right: Float, bottom: Float) {
+        bleedL = left; bleedT = top; bleedR = right; bleedB = bottom
+    }
+
+    /** Preenche a tela inteira (inclusive notch/barras), não só a área segura. */
+    private fun drawFullScreen(canvas: Canvas, width: Float, height: Float, paint: Paint) {
+        canvas.drawRect(-bleedL, -bleedT, width + bleedR, height + bleedB, paint)
+    }
+
     private var logo: Bitmap? = null
     private var logoU = 0f
     private var glowShader: Shader? = null
@@ -326,7 +341,7 @@ class UIRenderer(private val storeManager: StoreManager) {
             floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
         )
         fillPaint.shader = skyGrad
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
         fillPaint.shader = null
 
         // Iluminação suave atrás das nuvens
@@ -336,7 +351,7 @@ class UIRenderer(private val storeManager: StoreManager) {
             floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
         )
         fillPaint.shader = glowShader
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
         fillPaint.shader = null
 
         // Camada 1 de nuvens (Nuvens superiores profundas)
@@ -457,7 +472,7 @@ class UIRenderer(private val storeManager: StoreManager) {
     fun drawNewRecord(canvas: Canvas, width: Float, height: Float, score: Int) {
         val u = width / 941f
         fillPaint.color = 0xBB10062C.toInt()
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
 
         rect.set(width * 0.5f - 350f * u, height * 0.5f - 320f * u, width * 0.5f + 350f * u, height * 0.5f + 280f * u)
         drawGlass(canvas, rect, 48f * u, 0xE62A1056.toInt(), 0x88FFE27A.toInt())
@@ -496,7 +511,7 @@ class UIRenderer(private val storeManager: StoreManager) {
         val u = width / 941f
         fillPaint.shader = null
         fillPaint.color = 0xB0090320.toInt()
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
 
         // fechar
         storeCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
@@ -642,12 +657,12 @@ class UIRenderer(private val storeManager: StoreManager) {
     fun drawBotRanking(canvas: Canvas, width: Float, height: Float, highScore: Int, botRankingManager: BotRankingManager) {
         val u = width / 941f
         val bgShader = LinearGradient(
-            0f, 0f, 0f, height,
+            0f, -bleedT, 0f, height + bleedB,
             intArrayOf(0xEE140838.toInt(), 0xEE3A1268.toInt(), 0xEE1E0530.toInt()),
             floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
         )
         fillPaint.shader = bgShader
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
         fillPaint.shader = null
 
         // Botão Fechar
@@ -731,7 +746,7 @@ class UIRenderer(private val storeManager: StoreManager) {
     fun drawSettings(canvas: Canvas, width: Float, height: Float, currentVolume: Float) {
         val u = width / 941f
         fillPaint.color = 0xB0090320.toInt()
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
 
         settingsCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
         drawGlass(canvas, settingsCloseBounds, 28f * u)
@@ -780,7 +795,7 @@ class UIRenderer(private val storeManager: StoreManager) {
         wizardSkinCardBounds.clear()
         val u = width / 941f
         fillPaint.color = 0xB0090320.toInt()
-        canvas.drawRect(0f, 0f, width, height, fillPaint)
+        drawFullScreen(canvas, width, height, fillPaint)
 
         wizardSkinCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
         drawGlass(canvas, wizardSkinCloseBounds, 28f * u)

@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.TowerRush" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Tema escuro em tela cheia: se algum pixel ficar sem o SurfaceView (ex.: durante a
+         abertura do app), aparece a cor do céu do jogo e não uma faixa branca/preta. -->
+    <style name="Theme.TowerRush" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/tower_sky</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
 </resources>

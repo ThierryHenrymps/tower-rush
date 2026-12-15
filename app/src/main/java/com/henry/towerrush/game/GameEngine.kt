@@ -11,6 +11,7 @@ import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.store.StoreManager
 import com.henry.towerrush.ui.GameState
 import kotlin.math.abs
+import kotlin.math.min
 
 class GameEngine(
     val prefs: GamePreferences,
@@ -28,7 +29,8 @@ class GameEngine(
     var activeDebuffMessage: String? = null
     var hasRevivedThisGame: Boolean = false
 
-    // Medidas escalam com a largura da tela (1080 px = referência) e com o zoom da câmera.
+    // Medidas escalam com a tela (1080 px de largura = referência, limitada pela altura para
+    // telas largas não gerarem blocos gigantes) e com o zoom da câmera.
     private var unit = 1f
     private var speedUnit = 1f
     private var blockHeight = 64f
@@ -54,7 +56,7 @@ class GameEngine(
         screenWidth = w
         screenHeight = h
         if (w > 0f) {
-            unit = (w / 1080f) * ZOOM
+            unit = min(w / 1080f, h / 1900f) * ZOOM
             blockHeight = 88f * unit
             defaultWidth = 300f * unit
             speedUnit = (w / 1080f) * SPEED_SCALE
@@ -73,7 +75,7 @@ class GameEngine(
         hasRevivedThisGame = false
         wizard.skinColor = prefs.wizardColor
         powerUpManager.reset()
-        wizard.reset()
+        wizard.onNewGame() // o mago continua presente: só cancela eventos pendentes
         tower.clear()
 
         val theme = storeManager.getCurrentTheme()
@@ -212,7 +214,7 @@ class GameEngine(
         // Verificação de aparição do Mago a cada 10 blocos
         if (stackCount % 10 == 0) {
             wizardSummonCount++
-            wizard.summon(screenWidth, screenHeight)
+            wizard.summon()
             if (wizardSummonCount % 2 == 0) {
                 applyRandomDebuff()
             } else {
@@ -224,6 +226,7 @@ class GameEngine(
 
         spawnNextBlock()
     }
+
 
     private fun applyRandomDebuff() {
         val debuffs = listOf(
@@ -240,11 +243,9 @@ class GameEngine(
         }
     }
 
-    fun selectPowerUp(type: PowerUpType) {
-        val top = tower.getTopBlock()
-        val targetX = screenWidth / 2f
-        val targetY = top?.y ?: (screenHeight * 0.7f)
-
+    /** [targetX]/[targetY]: ponto da tela (topo da torre) onde a energia do mago chega. */
+    fun selectPowerUp(type: PowerUpType, targetX: Float, targetY: Float) {
+        if (state != GameState.WIZARD_SELECTION) return
         wizard.castSpell(type, targetX, targetY) {
             powerUpManager.applyPowerUp(type) { bonus ->
                 score += bonus
