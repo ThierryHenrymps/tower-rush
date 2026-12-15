@@ -99,8 +99,8 @@ class SoundManager(context: Context) {
         }
     }
 
-    fun playBlockPlace() {
-        play(blockPlaceId, 0.6f)
+    fun playBlockPlace(volume: Float = 0.6f, rate: Float = 1f) {
+        play(blockPlaceId, volume, rate)
     }
 
     fun playWaterSplash() {

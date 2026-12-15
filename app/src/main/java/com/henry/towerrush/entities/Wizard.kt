@@ -39,7 +39,11 @@ class Wizard {
 
     enum class Action {
         FLOAT, DRIFT, LIE_DOWN, SIT, LOOK_AT_PLAYER, LOOK_AROUND, STAFF_FIDDLE, MINI_MAGIC, LAUGH, ARM_WAVE,
-        CELEBRATE, SURPRISED, SAD
+        CELEBRATE, SURPRISED, SAD,
+        /** Modo 1v1: bravo (sobrancelhas inclinadas, braços cruzados, aura intensa). */
+        ANGRY,
+        /** Modo 1v1: provocação (risada + gesto com o cajado). */
+        TAUNT
     }
 
     var skinColor: String = "red" // "red", "blue", "purple"
@@ -108,6 +112,10 @@ class Wizard {
     // feitiço
     private var castT = 0f
     private var spellType: PowerUpType? = null
+    private var spellLabel = ""
+    private var spellCol = 0xFFB17EFF.toInt()
+    /** Feitiço ofensivo (maldição do modo 1v1): pose maliciosa e risada após o impacto. */
+    private var hostileCast = false
     private var spellTargetX = 0f
     private var spellTargetY = 0f
     private var onSpellComplete: (() -> Unit)? = null
@@ -135,7 +143,7 @@ class Wizard {
         var lookX = 0f; var lookY = 0f
         var hatDroop = 0f; var glow = 0.35f; var palmMagic = 0f
         var bounce = 0f; var wave = 0f; var laugh = 0f; var fiddle = 0f; var kick = 0f; var zzz = 0f
-        var lean = 0f
+        var lean = 0f; var anger = 0f
 
         fun neutral() {
             bodyDy = 0f; tilt = 0f; lie = 0f; sit = 0f
@@ -146,7 +154,7 @@ class Wizard {
             lookX = 0f; lookY = 0f
             hatDroop = 0f; glow = 0.35f; palmMagic = 0f
             bounce = 0f; wave = 0f; laugh = 0f; fiddle = 0f; kick = 0f; zzz = 0f
-            lean = 0f
+            lean = 0f; anger = 0f
         }
 
         fun approach(o: Pose, k: Float) {
@@ -163,7 +171,7 @@ class Wizard {
             palmMagic += (o.palmMagic - palmMagic) * k
             bounce += (o.bounce - bounce) * k; wave += (o.wave - wave) * k; laugh += (o.laugh - laugh) * k
             fiddle += (o.fiddle - fiddle) * k; kick += (o.kick - kick) * k; zzz += (o.zzz - zzz) * k
-            lean += (o.lean - lean) * k
+            lean += (o.lean - lean) * k; anger += (o.anger - anger) * k
         }
     }
 
@@ -308,8 +316,8 @@ class Wizard {
     }
 
     /** O mago sobe até o palco e apresenta três poderes. */
-    fun summon() {
-        currentCards = PowerUpType.values().toList().shuffled().take(3)
+    fun summon(pool: List<PowerUpType> = PowerUpType.values().toList()) {
+        currentCards = pool.shuffled().take(3)
         if (phase == Phase.HIDDEN) {
             placed = true
             x = stageX; y = stageY; scale = stageScale
@@ -325,6 +333,29 @@ class Wizard {
             return
         }
         spellType = type
+        spellLabel = type.title
+        spellCol = spellColor(type)
+        hostileCast = false
+        startCast(targetX, targetY, onComplete)
+    }
+
+    /**
+     * Modo 1v1: lança uma maldição ([label], cor [color]) em direção a [targetX]/[targetY]
+     * (topo da torre adversária). Mesma coreografia do feitiço de poder, com pose maliciosa.
+     */
+    fun castCurse(label: String, color: Int, targetX: Float, targetY: Float, onComplete: () -> Unit) {
+        if (phase != Phase.PRESENTING) {
+            onComplete()
+            return
+        }
+        spellType = null
+        spellLabel = label
+        spellCol = color
+        hostileCast = true
+        startCast(targetX, targetY, onComplete)
+    }
+
+    private fun startCast(targetX: Float, targetY: Float, onComplete: () -> Unit) {
         spellTargetX = targetX
         spellTargetY = targetY
         onSpellComplete = onComplete
@@ -340,12 +371,16 @@ class Wizard {
     fun celebrate() = react(Action.CELEBRATE, 1.5f) { burst(x, y - 330f * scale, 14, 6f * scale) }
     fun expressSurprise() = react(Action.SURPRISED, 1.2f) {}
     fun expressSad() = react(Action.SAD, 3.2f) {}
+    fun expressAngry(duration: Float = 2.6f) = react(Action.ANGRY, duration) {}
+    fun taunt(duration: Float = 2.2f) = react(Action.TAUNT, duration) { burst(tipScreenX, tipScreenY, 8, 4f * scale) }
+    fun celebrateLong(duration: Float = 4f) = react(Action.CELEBRATE, duration) { burst(x, y - 330f * scale, 18, 7f * scale) }
 
     /** Nova partida: cancela qualquer evento pendente, mas o mago continua presente. */
     fun onNewGame() {
         currentCards = emptyList()
         onSpellComplete = null
         spellType = null
+        hostileCast = false
         impactT = -1f
         orbLaunched = false
         if (phase == Phase.PRESENTING || phase == Phase.CASTING) {
@@ -356,9 +391,6 @@ class Wizard {
     }
 
 
-    // TEMP-DEBUG-BEGIN
-    fun debugForce(a: Action) { if (phase == Phase.MASCOT) { pickAction(a, 30f); actionSound(a, false) } }
-    // TEMP-DEBUG-END
 
     /** Compatibilidade: equivalente a [onNewGame]. */
     fun reset() = onNewGame()
@@ -384,6 +416,8 @@ class Wizard {
             Action.CELEBRATE -> WizardSfx.CHEER
             Action.SURPRISED -> WizardSfx.SURPRISE
             Action.SAD -> WizardSfx.SAD
+            Action.ANGRY -> WizardSfx.SURPRISE
+            Action.TAUNT -> WizardSfx.GIGGLE
             else -> return
         }
         if (!spontaneous || Random.nextFloat() < 0.6f) sfx(s)
@@ -506,8 +540,8 @@ class Wizard {
             impactT = 0f
             impactX = spellTargetX
             impactY = spellTargetY
-            impactLabel = spellType?.title ?: ""
-            impactColor = spellColor(spellType)
+            impactLabel = spellLabel
+            impactColor = spellCol
             burst(impactX, impactY, 40, 12f * scale)
             val cb = onSpellComplete
             onSpellComplete = null
@@ -521,7 +555,7 @@ class Wizard {
             patrolPause = 1.2f
             phase = Phase.RETURNING
             t = 0f
-            pickAction(Action.FLOAT, 3f)
+            if (hostileCast) pickAction(Action.TAUNT, 2.2f) else pickAction(Action.FLOAT, 3f)
         }
     }
 
@@ -667,6 +701,11 @@ class Wizard {
             Phase.CASTING -> {
                 val c = castT
                 when {
+                    c < REACT_END && hostileCast -> {
+                        // risadinha maliciosa: escolheu a maldição
+                        o.laugh = 1f; o.eyeHappy = 0.7f; o.smile = 1f; o.mouthOpen = 0.6f
+                        o.anger = 0.6f; o.lArm = -0.75f; o.rArm = -0.8f; o.staff = -1.1f; o.glow = 1.2f
+                    }
                     c < REACT_END -> {
                         // reação positiva à escolha
                         o.bounce = 1f; o.eyeHappy = 1f; o.smile = 1f; o.mouthOpen = 0.85f
@@ -677,6 +716,7 @@ class Wizard {
                         o.rArm = -1.3f; o.staff = -1.52f; o.lArm = -2.45f
                         o.lookX = 0.55f; o.lookY = -1f; o.brow = 0.25f; o.smile = 0.7f
                         o.glow = 1.6f; o.eyeWide = 1.1f; o.bodyDy = -6f
+                        if (hostileCast) { o.anger = 0.8f; o.smile = 0.4f; o.glow = 2f }
                     }
                     c < IMPACT_AT -> {
                         // lança a energia em direção à torre
@@ -770,6 +810,20 @@ class Wizard {
             Action.SAD -> {
                 o.brow = -1f; o.eyeOpen = 0.62f; o.smile = -0.65f; o.hatDroop = 1f
                 o.bodyDy = 6f; o.tilt = 3f; o.lArm = 1.75f; o.rArm = 1.3f; o.lookY = 0.7f; o.glow = 0.1f
+            }
+            Action.ANGRY -> {
+                // braços cruzados no peito, sobrancelhas inclinadas e aura vermelha pulsando
+                o.anger = env; o.smile = -0.45f; o.eyeOpen = 0.8f
+                o.lArm = 0.3f; o.rArm = 2.85f; o.staff = -1.75f
+                o.tilt = sin(actionT * 14f) * 1.5f * env; o.bodyDy = -3f * env; o.glow = 1.4f
+                lookAtTarget(o)
+            }
+            Action.TAUNT -> {
+                // ri e sacode o cajado na direção do rival
+                o.laugh = env; o.eyeHappy = env; o.mouthOpen = 0.8f * env; o.smile = 1f
+                o.fiddle = env; o.rArm = -0.5f; o.staff = -0.75f + sin(actionT * 10f) * 0.25f * env
+                o.lArm = -0.75f; o.headTilt = -5f; o.glow = 1.1f; o.anger = 0.25f * env
+                lookAtTarget(o)
             }
         }
     }
@@ -906,6 +960,12 @@ class Wizard {
         canvas.scale(1f + 0.45f * ps.lie - cloudSquash, 1f + cloudSquash)
         drawCloudBack(canvas, p)
         canvas.restore()
+
+        // aura de raiva (modo 1v1)
+        if (ps.anger > 0.05f) {
+            val pulseA = 0.7f + 0.3f * sin(clock * 9f)
+            softGlow(canvas, 0f, -150f, 230f + 30f * pulseA, 0xFFFF3355.toInt(), (170f * ps.anger * pulseA).toInt().coerceIn(0, 255))
+        }
 
         // personagem
         canvas.save()
@@ -1404,8 +1464,9 @@ class Wizard {
 
             // sobrancelhas expressivas
             val b = ps.brow
-            val by = ey - 19f - b.coerceAtLeast(0f) * 7f
-            val innerUp = -b.coerceAtMost(0f) * 6f   // tristeza: ponta interna sobe
+            val by = ey - 19f - b.coerceAtLeast(0f) * 7f + ps.anger * 3f
+            // tristeza: ponta interna sobe; raiva: ponta interna desce
+            val innerUp = -b.coerceAtMost(0f) * 6f - ps.anger * 10f
             stroke.color = 0xFF4B2A27.toInt()
             stroke.strokeWidth = 4.5f
             val innerX = ex - side * 8f
@@ -1579,7 +1640,7 @@ class Wizard {
     private fun drawGatherCircle(canvas: Canvas) {
         if (phase != Phase.CASTING || castT < REACT_END || castT > LAUNCH_AT + 0.1f) return
         val p = ((castT - REACT_END) / (LAUNCH_AT - REACT_END)).coerceIn(0f, 1f)
-        val col = spellColor(spellType)
+        val col = spellCol
         val r = (40f + 50f * p) * scale
         val a = (sin(p * PI.toFloat()) * 220f).toInt().coerceIn(0, 255)
         stroke.shader = null
@@ -1599,7 +1660,7 @@ class Wizard {
 
     private fun drawOrb(canvas: Canvas) {
         if (phase != Phase.CASTING || !orbLaunched || castT >= IMPACT_AT) return
-        val col = spellColor(spellType)
+        val col = spellCol
         for (i in trailCount - 1 downTo 1) {
             val k = 1f - i / trailCount.toFloat()
             fill.color = withAlpha(col, (150 * k).toInt())

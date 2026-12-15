@@ -10,5 +10,9 @@ enum class GameState {
     WIZARD_SKIN,
     SETTINGS,
     NEW_RECORD,
-    GAME_OVER
+    GAME_OVER,
+    /** Modo 1v1: escolha de dificuldade. */
+    VERSUS_SETUP,
+    /** Modo 1v1: partida (e tela de resultado) contra o bot. */
+    VERSUS
 }

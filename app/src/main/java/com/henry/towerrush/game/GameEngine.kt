@@ -32,10 +32,10 @@ class GameEngine(
 
     // Medidas escalam com a tela (1080 px de largura = referência, limitada pela altura para
     // telas largas não gerarem blocos gigantes) e com o zoom da câmera.
-    private var unit = 1f
-    private var speedUnit = 1f
-    private var blockHeight = 64f
-    private var defaultWidth = 300f
+    var unit = 1f; private set
+    var speedUnit = 1f; private set
+    var blockHeight = 64f; private set
+    var defaultWidth = 300f; private set
     var movingBlock: Block? = null
     private var moveSpeed = 8f
     private var movingRight = true
@@ -158,12 +158,10 @@ class GameEngine(
         val current = movingBlock ?: return
         val top = tower.getTopBlock() ?: return
 
-        val diff = current.x - top.x
         val tolerance = 8f * unit // Margem para encaixe perfeito
-        val oldX = current.x
-        val oldWidth = current.width
         lastWasPerfect = false
         lastCutWidth = 0f
+        var placed = false
 
         val coinMultiplier = if (powerUpManager.hasDoubleCoins) 2 else 1
         val scoreIncrement = if (powerUpManager.scoreMultiplierTicks > 0) 2 else 1
@@ -174,30 +172,25 @@ class GameEngine(
             tower.addBlock(current)
             prefs.coins += 2 * coinMultiplier
             lastWasPerfect = true
-        } else if (abs(diff) <= tolerance) {
-            // Encaixe Perfeito
-            current.x = top.x
-            tower.addBlock(current)
-            prefs.coins += 2 * coinMultiplier
-            lastWasPerfect = true
-        } else if (diff > 0 && diff < top.width) {
-            // Corta lado direito
-            val newWidth = top.width - diff
-            current.width = newWidth
-            tower.addBlock(current)
-            prefs.coins += 1 * coinMultiplier
-            lastCutX = current.x + newWidth
-            lastCutWidth = (oldWidth - newWidth).coerceAtLeast(0f)
-        } else if (diff < 0 && abs(diff) < current.width) {
-            // Corta lado esquerdo
-            val newWidth = current.width - abs(diff)
-            lastCutX = oldX
-            lastCutWidth = abs(diff)
-            current.x = top.x
-            current.width = newWidth
-            tower.addBlock(current)
-            prefs.coins += 1 * coinMultiplier
+            placed = true
         } else {
+            val r = PlacementRules.resolve(current.x, current.width, top.x, top.width, tolerance)
+            if (r.kind != PlacementRules.Kind.MISS) {
+                current.x = r.x
+                current.width = r.width
+                tower.addBlock(current)
+                if (r.kind == PlacementRules.Kind.PERFECT) {
+                    prefs.coins += 2 * coinMultiplier
+                    lastWasPerfect = true
+                } else {
+                    prefs.coins += 1 * coinMultiplier
+                    lastCutX = r.cutX
+                    lastCutWidth = r.cutWidth
+                }
+                placed = true
+            }
+        }
+        if (!placed) {
             // Erro fatal
             if (powerUpManager.hasSecondChance) {
                 powerUpManager.hasSecondChance = false
@@ -240,24 +233,6 @@ class GameEngine(
     }
 
 
-    // TEMP-DEBUG-BEGIN
-    fun debugSummon() {
-        if (state != GameState.PLAYING) return
-        movingBlock = null; wizardSummonCount++; wizard.summon(); activeDebuffMessage = null
-        state = GameState.WIZARD_SELECTION
-    }
-    fun debugCurse(refWidth: Float) {
-        if (state != GameState.PLAYING) return
-        val top = tower.getTopBlock() ?: return
-        top.width = refWidth * unit
-        android.util.Log.d("TRDBG", "CURSE before: top=${top.width / unit} moving=${movingBlock?.width?.div(unit)}")
-        movingBlock = null; wizardSummonCount = 1; wizard.summon()
-        activeDebuffMessage = "⚠️ Maldição do Mago: Bloco Encolhido!"; pendingShrinkCurse = true
-        android.util.Log.d("TRDBG", "CURSE applied: top=${top.width / unit}")
-        state = GameState.WIZARD_SELECTION
-    }
-    fun debugDims() = android.util.Log.d("TRDBG", "DIMS top=${tower.getTopBlock()?.width?.div(unit)} next=${movingBlock?.width?.div(unit)} towerTopIdx=${tower.stackedBlocks.size}")
-    // TEMP-DEBUG-END
 
     private fun applyRandomDebuff() {
         val debuffs = listOf(

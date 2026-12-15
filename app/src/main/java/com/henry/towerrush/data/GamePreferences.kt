@@ -17,6 +17,7 @@ class GamePreferences(context: Context) {
         private const val KEY_WIZARD_COLOR = "wizard_color"
         private const val KEY_SFX_VOLUME = "sfx_volume"
         private const val KEY_SFX_ENABLED = "sfx_enabled"
+        private const val KEY_VERSUS_DIFFICULTY = "versus_difficulty"
     }
 
     var highScore: Int
@@ -49,6 +50,11 @@ class GamePreferences(context: Context) {
     var sfxEnabled: Boolean
         get() = prefs.getBoolean(KEY_SFX_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_SFX_ENABLED, value).apply()
+
+    /** Última dificuldade escolhida no modo 1v1 (nome do enum). */
+    var versusDifficulty: String
+        get() = prefs.getString(KEY_VERSUS_DIFFICULTY, "NORMAL") ?: "NORMAL"
+        set(value) = prefs.edit().putString(KEY_VERSUS_DIFFICULTY, value).apply()
 
     var wizardColor: String
         get() = prefs.getString(KEY_WIZARD_COLOR, "red") ?: "red"

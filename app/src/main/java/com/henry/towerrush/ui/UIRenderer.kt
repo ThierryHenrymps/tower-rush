@@ -40,6 +40,7 @@ class UIRenderer(private val storeManager: StoreManager) {
     val settingsButtonBounds = RectF()
     val wizardSkinButtonBounds = RectF()
     val botRankingButtonBounds = RectF()
+    val versusButtonBounds = RectF()
     val botRankingCloseBounds = RectF()
     val settingsCloseBounds = RectF()
     val wizardSkinCloseBounds = RectF()
@@ -69,6 +70,7 @@ class UIRenderer(private val storeManager: StoreManager) {
     }
 
     private companion object {
+        const val VERSUS_BUTTON_Y = 0.655f
         const val GO_BLOCK_H = 1130f
     }
 
@@ -130,6 +132,38 @@ class UIRenderer(private val storeManager: StoreManager) {
 
         drawStoreButton(canvas, width, height, u)
         drawBotRankingButton(canvas, width, height, u)
+        drawVersusButton(canvas, width, height, u, time)
+    }
+
+    /** Entrada do modo 1v1 (Duelo de Magos). */
+    private fun drawVersusButton(canvas: Canvas, width: Float, height: Float, u: Float, time: Long) {
+        val cy = height * VERSUS_BUTTON_Y
+        versusButtonBounds.set(width / 2f - 240f * u, cy - 52f * u, width / 2f + 240f * u, cy + 52f * u)
+        val r = 52f * u
+        val glow = 0.5f + 0.5f * sin(time / 400.0).toFloat()
+        strokePaint.shader = null
+        strokePaint.color = 0xFFFF4FA3.toInt()
+        strokePaint.alpha = (50 + 60 * glow).toInt()
+        strokePaint.strokeWidth = 16f * u
+        canvas.drawRoundRect(versusButtonBounds, r, r, strokePaint)
+        strokePaint.alpha = 255
+        fillPaint.shader = LinearGradient(
+            versusButtonBounds.left, 0f, versusButtonBounds.right, 0f,
+            0xFF4B7BFF.toInt(), 0xFFE0457B.toInt(), Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(versusButtonBounds, r, r, fillPaint)
+        fillPaint.shader = null
+        fillPaint.color = 0x22FFFFFF
+        rect2.set(versusButtonBounds.left + 8f * u, versusButtonBounds.top + 6f * u, versusButtonBounds.right - 8f * u, cy - 4f * u)
+        canvas.drawRoundRect(rect2, r - 8f * u, r - 8f * u, fillPaint)
+        strokePaint.color = 0xCCFFFFFF.toInt()
+        strokePaint.strokeWidth = 3f * u
+        canvas.drawRoundRect(versusButtonBounds, r, r, strokePaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.typeface = blackFace
+        textPaint.color = Color.WHITE
+        textPaint.textSize = 40f * u
+        canvas.drawText("⚔  DUELO 1v1", width / 2f, cy + 14f * u, textPaint)
     }
 
     private fun drawBotRankingButton(canvas: Canvas, width: Float, height: Float, u: Float) {
