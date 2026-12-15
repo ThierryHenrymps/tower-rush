@@ -376,8 +376,9 @@ class UIRenderer(private val storeManager: StoreManager) {
     fun gameOverWizardAnchor(width: Float, height: Float, out: FloatArray) {
         val u = width / 941f
         val cardTop = gameOverTop(height, u) + 250f * u
-        out[0] = width / 2f + 330f * u - 92f * u
-        out[1] = cardTop + 4f * u
+        // na lateral direita do card, flutuando ao lado da pontuação (fora da área do título)
+        out[0] = width / 2f + 330f * u - 30f * u
+        out[1] = cardTop + 400f * u * 0.66f
     }
 
     private fun ensureGameOverAssets(width: Float, height: Float, u: Float, newRecord: Boolean) {
