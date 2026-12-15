@@ -36,6 +36,9 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
     var difficulty = Difficulty.NORMAL
     /** Cenário da partida (só visual). */
     var arena = Arena.CLOUDS
+
+    /** Mago equipado pelo jogador (validado pelo CosmeticsManager; ver GameView). */
+    var equippedWizard: () -> String = { prefs.wizardColor }
     var phase = Phase.COUNTDOWN; private set
     var phaseT = 0f; private set
     var playerEvent: WizardEvent? = null; private set
@@ -75,8 +78,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         player.reset(m, theme.colors, theme.id == "aquatic")
         bot.reset(m, RIVAL_COLORS, false)
         brain.reset()
-        playerWizard.skinColor = prefs.wizardColor
-        botWizard.skinColor = skinFor(prefs.wizardColor)
+        playerWizard.skinColor = equippedWizard()
+        botWizard.skinColor = skinFor(equippedWizard())
         playerWizard.onNewGame(); botWizard.onNewGame()
         playerEvent = null; botEvent = null
         reactions.clear()
@@ -312,8 +315,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
 
     /** Tela de escolha de dificuldade: os dois magos se encarando no topo do painel. */
     fun updatePreview(cxL: Float, cxR: Float, feet: Float, s: Float) {
-        playerWizard.skinColor = prefs.wizardColor
-        botWizard.skinColor = skinFor(prefs.wizardColor)
+        playerWizard.skinColor = equippedWizard()
+        botWizard.skinColor = skinFor(equippedWizard())
         playerWizard.setHome(cxL, feet, s, 0f, 0f)
         botWizard.setHome(cxR, feet, s, 0f, 0f)
         playerWizard.setLookTarget(botWizard.x, botWizard.y - 240f * s)

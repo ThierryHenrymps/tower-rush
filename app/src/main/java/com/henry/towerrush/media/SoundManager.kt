@@ -5,16 +5,29 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.SystemClock
+import android.util.Log
+import com.henry.towerrush.BuildConfig
 import com.henry.towerrush.R
+import kotlin.math.abs
 import kotlin.random.Random
 
-/** Efeitos mágicos do mago (não vocais), gerados por tools/generate_wizard_sfx.py. */
-enum class WizardSfx(val resId: Int, val volume: Float, val cooldownMs: Long) {
+/**
+ * Efeitos do mago (não vocais). Os genéricos vêm de tools/generate_wizard_sfx.py; os
+ * exclusivos da skin Aquática (AQUA_*), de tools/generate_aqua_sfx.py.
+ * [important]: toca mesmo logo depois de outro efeito do mago (faz parte de uma sequência).
+ */
+enum class WizardSfx(val resId: Int, val volume: Float, val cooldownMs: Long, val important: Boolean = false) {
     MOVE(R.raw.wiz_move, 0.35f, 5000L),
     TWINKLE(R.raw.wiz_twinkle, 0.45f, 2500L),
     POP(R.raw.wiz_pop, 0.45f, 2500L),
-    SPELL(R.raw.wiz_spell, 0.6f, 800L),
-    GRANT(R.raw.wiz_grant, 0.7f, 800L)
+    SPELL(R.raw.wiz_spell, 0.6f, 800L, true),
+    GRANT(R.raw.wiz_grant, 0.7f, 800L, true),
+
+    /** Construção com água: conjurar → fluxo → materializar → gotas. */
+    AQUA_CONJURE(R.raw.aqua_conjure, 0.55f, 120L, true),
+    AQUA_FLOW(R.raw.aqua_flow, 0.45f, 120L, true),
+    AQUA_FORM(R.raw.aqua_form, 0.6f, 120L, true),
+    AQUA_DROPS(R.raw.aqua_drops, 0.4f, 120L, true)
 }
 
 /**
@@ -43,19 +56,33 @@ enum class Voice(val key: String, val volume: Float, val cooldownMs: Long, val i
 
     companion object {
         const val VARIANTS = 2
-        val SKINS = arrayOf("red", "blue", "purple")
+        /** Timbres disponíveis (sufixo dos arquivos vox_<skin>_...); igual a WizardSkin.id. */
+        val SKINS = arrayOf("red", "blue", "purple", "aqua")
     }
 }
 
 class SoundManager(context: Context) {
+    private companion object {
+        const val TAG = "TRAudio"
+        /** Prioridade no SoundPool: com todos os canais ocupados, efeitos cedem lugar às vozes. */
+        const val PRIORITY_SFX = 1
+        const val PRIORITY_VOICE = 2
+        /** Ganho extra das vozes: precisam se destacar da música e dos blocos. */
+        const val VOICE_GAIN = 1.15f
+        /** Quanto a música abaixa (multiplicador) enquanto um mago fala. */
+        const val DUCK_LEVEL = 0.55f
+    }
+
+    private fun log(msg: String) { if (BuildConfig.DEBUG) Log.d(TAG, msg) }
+
     private val appContext = context.applicationContext
     private var bgPlayer: MediaPlayer? = null
     private var newRecordPlayer: MediaPlayer? = null
 
-    // Efeitos curtos: SoundPool (baixa latência). Até 6 sons simultâneos: dois magos no
-    // modo 1v1 + blocos + magia, sem sobreposição excessiva.
+    // Efeitos curtos: SoundPool (baixa latência). Até 8 sons simultâneos: dois magos no
+    // modo 1v1 + blocos + magia + a sequência de construção com água.
     private val pool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(6)
+        .setMaxStreams(8)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_GAME)
@@ -88,29 +115,47 @@ class SoundManager(context: Context) {
     private val voiceLastVariant = Array(2) { IntArray(Voice.values().size) { -1 } }
     private val channelLast = LongArray(2)
     private val channelStream = IntArray(2)
+    private val channelImportant = BooleanArray(2)
 
     /** Volume dos efeitos (0..1); 0 ou [sfxEnabled] = false silencia todos os efeitos. */
     @Volatile var sfxVolume: Float = 0.8f
     @Volatile var sfxEnabled: Boolean = true
 
     init {
-        pool.setOnLoadCompleteListener { _, id, status -> if (status == 0) synchronized(loaded) { loaded.add(id) } }
+        pool.setOnLoadCompleteListener { _, id, status ->
+            if (status == 0) synchronized(loaded) { loaded.add(id) }
+            if (status != 0) Log.w(TAG, "falha ao carregar som id=$id status=$status")
+            else log("load id=$id total=${loaded.size}")
+        }
     }
 
     private val effectiveSfx: Float get() = if (sfxEnabled) sfxVolume.coerceIn(0f, 1f) else 0f
 
-    private fun play(id: Int, volume: Float, rate: Float = 1f, pan: Float = 0f): Int {
-        val v = volume * effectiveSfx
-        if (v <= 0.001f || id == 0) return 0
-        if (!synchronized(loaded) { loaded.contains(id) }) return 0
+    private fun play(id: Int, volume: Float, rate: Float = 1f, pan: Float = 0f, priority: Int = PRIORITY_SFX): Int {
+        val v = (volume * effectiveSfx).coerceAtMost(1f)
+        if (v <= 0.001f || id == 0) { log("skip id=$id vol=$v"); return 0 }
+        if (!synchronized(loaded) { loaded.contains(id) }) { log("skip id=$id (ainda carregando)"); return 0 }
         // panorâmica suave (-1 esquerda .. 1 direita), sem zerar nenhum lado
         val p = pan.coerceIn(-1f, 1f) * 0.45f
-        return pool.play(id, v * (1f - p.coerceAtLeast(0f)), v * (1f + p.coerceAtMost(0f)), 1, 0, rate.coerceIn(0.5f, 2f))
+        val stream = pool.play(id, v * (1f - p.coerceAtLeast(0f)), v * (1f + p.coerceAtMost(0f)), priority, 0, rate.coerceIn(0.5f, 2f))
+        log("play id=$id vol=$v stream=$stream")
+        return stream
     }
 
-    fun startBackgroundMusic(initialVolume: Float = 0.4f) {
+    /** Volume da música escolhido pelo jogador (0..1). */
+    @Volatile private var musicVolume = 0.4f
+    @Volatile private var duckUntil = 0L
+    private var appliedMusic = -1f
+
+    /**
+     * Inicia/retoma a música. Sem argumento, usa o volume que o jogador configurou
+     * (antes, as chamadas sem argumento voltavam a música para 0,4 e ignoravam o ajuste).
+     */
+    fun startBackgroundMusic(initialVolume: Float? = null) {
         try {
-            val v = initialVolume.coerceIn(0f, 1f)
+            if (initialVolume != null) musicVolume = initialVolume.coerceIn(0f, 1f)
+            val v = currentMusicLevel()
+            appliedMusic = v
             if (bgPlayer == null) {
                 bgPlayer = MediaPlayer.create(appContext, R.raw.background_music).apply {
                     isLooping = true
@@ -126,11 +171,29 @@ class SoundManager(context: Context) {
         }
     }
 
+    private fun currentMusicLevel(): Float =
+        musicVolume * if (SystemClock.uptimeMillis() < duckUntil) DUCK_LEVEL else 1f
+
+    /**
+     * Chamado a cada quadro: suaviza o "ducking" (a música abaixa enquanto um mago fala e
+     * volta sozinha depois), sem cortes bruscos.
+     */
+    fun update() {
+        val target = currentMusicLevel()
+        if (appliedMusic < 0f) return
+        val next = appliedMusic + (target - appliedMusic) * 0.25f
+        if (abs(next - appliedMusic) < 0.004f && abs(target - appliedMusic) < 0.004f) return
+        appliedMusic = if (abs(target - next) < 0.004f) target else next
+        try { bgPlayer?.setVolume(appliedMusic, appliedMusic) } catch (e: Exception) {}
+    }
+
     fun setMusicVolume(vol: Float) {
-        val v = vol.coerceIn(0f, 1f)
+        musicVolume = vol.coerceIn(0f, 1f)
+        val v = currentMusicLevel()
+        appliedMusic = v
         try {
             bgPlayer?.setVolume(v, v)
-            newRecordPlayer?.setVolume(v, v)
+            newRecordPlayer?.setVolume(musicVolume, musicVolume)
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -171,8 +234,7 @@ class SoundManager(context: Context) {
         val now = SystemClock.uptimeMillis()
         val i = sfx.ordinal
         if (now - lastPlayed[i] < sfx.cooldownMs) return
-        val important = sfx == WizardSfx.SPELL || sfx == WizardSfx.GRANT
-        if (!important && now - lastWizardSound < 900L) return
+        if (!sfx.important && now - lastWizardSound < 900L) return
         val rate = 0.95f + (now % 11) * 0.01f
         if (play(wizardIds[i], sfx.volume * volumeScale, rate, pan) != 0) {
             lastPlayed[i] = now
@@ -201,9 +263,17 @@ class SoundManager(context: Context) {
         var n = Random.nextInt(ids.size)
         if (n == voiceLastVariant[ch][v] && ids.size > 1) n = (n + 1) % ids.size
         val rate = 0.94f + Random.nextFloat() * 0.12f
-        if (channelStream[ch] != 0 && gap < 1500L) pool.stop(channelStream[ch])
-        val stream = play(ids[n], voice.volume * volumeScale, rate, pan)
+        // Uma fala nova corta a anterior do MESMO mago (nunca empilha duas vozes dele), mas
+        // uma fala secundária jamais interrompe uma reação importante ainda tocando.
+        if (channelStream[ch] != 0 && gap < 1500L) {
+            if (!voice.important && channelImportant[ch]) return
+            pool.stop(channelStream[ch])
+        }
+        val stream = play(ids[n], voice.volume * volumeScale * VOICE_GAIN, rate, pan, PRIORITY_VOICE)
+        log("voice $skin/${voice.key}#$n ch=$ch stream=$stream")
         if (stream != 0) {
+            channelImportant[ch] = voice.important
+            duckUntil = now + 900L
             channelStream[ch] = stream
             voiceLast[ch][v] = now
             voiceLastVariant[ch][v] = n
@@ -211,10 +281,10 @@ class SoundManager(context: Context) {
         }
     }
 
-    fun playNewRecord(initialVolume: Float = 0.7f) {
+    fun playNewRecord() {
         stopBackgroundMusic()
         try {
-            val v = initialVolume.coerceIn(0f, 1f)
+            val v = musicVolume
             newRecordPlayer?.release()
             newRecordPlayer = MediaPlayer.create(appContext, R.raw.new_record).apply {
                 isLooping = true

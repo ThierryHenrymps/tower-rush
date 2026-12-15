@@ -10,7 +10,13 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowInsets
 import com.henry.towerrush.ads.AdMobManager
+import com.henry.towerrush.BuildConfig
 import com.henry.towerrush.arena.Arena
+import com.henry.towerrush.cosmetics.CosmeticCatalog
+import com.henry.towerrush.cosmetics.CosmeticsManager
+import com.henry.towerrush.cosmetics.EntitlementStore
+import com.henry.towerrush.cosmetics.UnavailableBillingGateway
+import com.henry.towerrush.media.aquatic.WaterBuildFx
 import com.henry.towerrush.arena.ArenaRenderer
 import com.henry.towerrush.data.BotRankingManager
 import com.henry.towerrush.data.GamePreferences
@@ -45,7 +51,27 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var gameThread: Thread? = null
     @Volatile private var isRunning = false
     private val prefs = GamePreferences(context)
-    private val storeManager = StoreManager(prefs)
+    /** Cosméticos: catálogo + posse verificada + loja (Billing ainda não integrado: nada é cobrado). */
+    private val cosmetics = CosmeticsManager(
+        prefs, EntitlementStore(context), UnavailableBillingGateway(), BuildConfig.PREMIUM_PREVIEW_UNLOCK
+    )
+    private val storeManager = StoreManager(prefs, cosmetics)
+
+    /** Construção com água da skin Aquática (só visual; a física é a do encaixe normal). */
+    private val waterFx = WaterBuildFx()
+    private val wfxTop = FloatArray(8)
+    /** Clássico: topo do bloco (mundo) → tela, com a câmera atual. */
+    private val classicMapper = WaterBuildFx.ScreenMapper { b, out ->
+        b.topVertices(wfxTop)
+        out[0] = (wfxTop[0] + wfxTop[4]) * 0.5f
+        out[1] = (wfxTop[1] + wfxTop[5]) * 0.5f + cameraY
+    }
+    /** 1v1: lado do jogador (0) no layout dividido. */
+    private val versusMapper = WaterBuildFx.ScreenMapper { b, out ->
+        b.topVertices(wfxTop)
+        out[0] = versus.layout.worldToScreenX(0, (wfxTop[0] + wfxTop[4]) * 0.5f)
+        out[1] = versus.layout.worldToScreenY(0, (wfxTop[1] + wfxTop[5]) * 0.5f)
+    }
     private val engine = GameEngine(prefs, storeManager)
     private val uiRenderer = UIRenderer(storeManager)
     private val backgroundRenderer = BackgroundRenderer()
@@ -106,10 +132,25 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         versus.onMagicEvent = { soundManager.playMagicEvent() }
         versus.onPlaced = { b, outcome ->
             if (outcome != Builder.Outcome.MISS) {
-                // o bloco do rival soa mais baixo e um pouco mais grave
-                if (b.isPlayer) soundManager.playBlockPlace() else soundManager.playBlockPlace(0.28f, 0.9f)
+                val placed = b.lastPlaced
+                if (b.isPlayer && placed != null && cosmetics.waterBuildEquipped && versus.playerWizard.isVisible) {
+                    // skin Aquática: o mago conjura a água que vira o bloco (som próprio)
+                    waterFx.start(versus.playerWizard, placed, versusMapper)
+                } else if (b.isPlayer) {
+                    soundManager.playBlockPlace()
+                } else {
+                    // o bloco do rival soa mais baixo e um pouco mais grave
+                    soundManager.playBlockPlace(0.28f, 0.9f)
+                }
             }
         }
+        versusRenderer.beforePlayerWizard = { c -> waterFx.draw(c) }
+        waterFx.onSfx = { sfx ->
+            if (wizardAudible() || versusAudible()) soundManager.playWizard(sfx, 0f)
+        }
+        // o mago equipado vem sempre validado (premium bloqueado volta a um gratuito)
+        engine.equippedWizard = { cosmetics.equippedWizardId }
+        versus.equippedWizard = { cosmetics.equippedWizardId }
         // Áreas seguras (notch, câmera, barras do sistema): o cenário ocupa a tela toda,
         // mas HUD e botões ficam fora dessas regiões.
         setOnApplyWindowInsetsListener { _, insets ->
@@ -123,6 +164,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     /** Panorâmica da voz conforme a posição do mago na tela (-1 esquerda .. 1 direita). */
     private fun pan(w: Wizard): Float = if (width > 0) (w.x / width) * 2f - 1f else 0f
+
+    /** Telas em que a construção com água pode estar acontecendo. */
+    private fun inBuildState(): Boolean = when (engine.state) {
+        GameState.PLAYING, GameState.WIZARD_SELECTION, GameState.GAME_OVER, GameState.NEW_RECORD,
+        GameState.VERSUS, GameState.WIZARD_SKIN -> true
+        else -> false
+    }
 
     private fun wizardAudible(): Boolean = isRunning && when (engine.state) {
         GameState.START, GameState.PLAYING, GameState.WIZARD_SELECTION, GameState.WIZARD_SKIN,
@@ -160,7 +208,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         engine.setup(width.toFloat(), height.toFloat())
         startTimeMs = SystemClock.uptimeMillis()
         soundManager.startBackgroundMusic(prefs.musicVolume)
-        engine.wizard.skinColor = prefs.wizardColor
+        engine.wizard.skinColor = cosmetics.equippedWizardId
         isRunning = true
         gameThread = Thread(this)
         gameThread?.start()
@@ -228,7 +276,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
 
     private fun update() {
-        engine.wizard.skinColor = prefs.wizardColor
+        soundManager.update()
+        waterFx.update()
+        if (waterFx.isBusy && !inBuildState()) waterFx.clear()
         engine.update()
         if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP) {
             syncVersusLayout()
@@ -301,7 +351,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             onBlockPlaced()
         }
         effects.update()
-        engine.wizard.skinColor = prefs.wizardColor
+        // na vitrine mostra o mago em prévia; no resto, o equipado (premium bloqueado → gratuito)
+        engine.wizard.skinColor = if (engine.state == GameState.WIZARD_SKIN) skinPreviewId else cosmetics.equippedWizardId
         if (width > 0 && height > 0) placeWizard()
         engine.wizard.update()
 
@@ -400,7 +451,17 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun onBlockPlaced() {
         val placed = engine.lastPlacedBlock ?: return
         placed.landedAtMs = SystemClock.uptimeMillis()
-        if (placed.isAquatic) {
+        if (cosmetics.waterBuildEquipped && engine.wizard.isVisible) {
+            // skin Aquática: o Maré conjura água que se materializa no bloco
+            waterFx.start(engine.wizard, placed, classicMapper)
+            if (engine.lastWasPerfect) {
+                effects.spawnPerfect(placed)
+                engine.wizard.celebrate()
+            } else if (engine.lastCutWidth > 1f) {
+                effects.spawnDebris(engine.lastCutX, engine.lastCutWidth, placed)
+                engine.wizard.expressSurprise()
+            }
+        } else if (placed.isAquatic) {
             soundManager.playWaterSplash()
             effects.spawnWaterSplash(placed)
         } else {
@@ -435,7 +496,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 wizard.draw(canvas)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                ui(canvas) { cw, ch -> uiRenderer.drawStartScreen(canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime, WizardSkin.of(prefs.wizardColor)) }
+                ui(canvas) { cw, ch -> uiRenderer.drawStartScreen(canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime, WizardSkin.of(cosmetics.equippedWizardId)) }
             }
             GameState.STORE -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -467,10 +528,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             }
             GameState.WIZARD_SKIN -> {
                 val t = frameTime / 1000f
-                val skin = WizardSkin.of(prefs.wizardColor)
+                val skin = WizardSkin.of(skinPreviewId)
                 skinScreen.drawBackdrop(canvas, skin, t)
+                drawSkinDemo(canvas)
+                waterFx.draw(canvas)
                 wizard.draw(canvas)
-                skinScreen.drawForeground(canvas, skin, t)
+                skinScreen.drawForeground(canvas, skin, WizardSkin.of(cosmetics.equippedWizardId), t, ::skinStatus)
             }
             GameState.VERSUS_MAP -> {
                 val t = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
@@ -496,11 +559,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.PLAYING -> {
                 drawTower(canvas, h, engine.movingBlock)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
+                waterFx.draw(canvas)
                 wizard.draw(canvas)
                 ui(canvas) { cw, _ -> uiRenderer.drawHUD(canvas, cw, engine.score, prefs.coins) }
             }
             GameState.WIZARD_SELECTION -> {
                 drawTower(canvas, h, null)
+                waterFx.draw(canvas)
                 ui(canvas) { cw, ch ->
                     uiRenderer.drawWizardSelection(canvas, cw, ch, wizard.currentCards, wizard.cardsAlpha, engine.activeDebuffMessage)
                 }
@@ -692,29 +757,108 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
      * Seleção de magos (coordenadas de tela): o card salva a skin na hora, aplica no mago
      * (o mesmo usado no clássico e no 1v1) e dispara a reação de apresentação.
      */
+    /** Mago mostrado na vitrine (prévia); só vira o equipado ao tocar em EQUIPAR. */
+    private var skinPreviewId = "purple"
+
+    private fun skinStatus(skin: WizardSkin): WizardSkinScreen.Status {
+        val item = CosmeticCatalog.wizard(skin.id) ?: return WizardSkinScreen.Status(true, false, false, null)
+        return WizardSkinScreen.Status(
+            unlocked = cosmetics.isUnlocked(item),
+            premium = item.isPremium,
+            previewOnly = cosmetics.isPreviewOnly(item),
+            price = cosmetics.priceLabel(item)
+        )
+    }
+
+    private fun openSkinScreen() {
+        skinPreviewId = cosmetics.equippedWizardId
+        skinDemo = null
+        engine.state = GameState.WIZARD_SKIN
+    }
+
+    /**
+     * Vitrine de magos (coordenadas de tela): card = prévia (o mago grande troca na hora e
+     * reage); EQUIPAR salva e aplica o mago no clássico e no 1v1; X fecha sem trocar.
+     */
     private fun handleSkinTouch(x: Float, y: Float) {
         val sc = skinScreen
         val t = frameTime / 1000f
+        val preview = WizardSkin.of(skinPreviewId)
         when {
-            sc.closeBounds.contains(x, y) || sc.doneBounds.contains(x, y) -> engine.state = GameState.START
+            sc.closeBounds.contains(x, y) -> engine.state = GameState.START
+            sc.doneBounds.contains(x, y) -> {
+                when (sc.mainAction(preview, WizardSkin.of(cosmetics.equippedWizardId), skinStatus(preview))) {
+                    WizardSkinScreen.MainAction.DONE -> engine.state = GameState.START
+                    WizardSkinScreen.MainAction.EQUIP -> {
+                        if (cosmetics.equipWizard(preview.id)) {
+                            engine.wizard.skinColor = preview.id
+                            engine.wizard.celebrate()
+                            soundManager.playWizard(WizardSfx.GRANT)
+                            sc.onSelected(t)
+                        }
+                    }
+                    // premium bloqueado: nenhuma cobrança existe ainda; só um aviso sonoro
+                    WizardSkinScreen.MainAction.LOCKED -> soundManager.playWizard(WizardSfx.POP)
+                }
+            }
             sc.magicBounds.contains(x, y) -> {
-                engine.wizard.showOff()
+                if (preview.buildsWithWater) startSkinDemo() else engine.wizard.showOff()
                 sc.onMagic(t)
             }
             else -> sc.cardBounds.forEachIndexed { i, b ->
                 if (b.contains(x, y)) {
                     val skin = WizardSkin.values()[i]
-                    if (skin.id != prefs.wizardColor) {
-                        prefs.wizardColor = skin.id
+                    if (skin.id != skinPreviewId) {
+                        skinPreviewId = skin.id
                         engine.wizard.skinColor = skin.id
+                        skinDemo = null
+                        waterFx.clear()
                         sc.onSelected(t)
-                        engine.wizard.presentSkin()
-                    } else {
-                        engine.wizard.presentSkin()
                     }
+                    engine.wizard.presentSkin()
                 }
             }
         }
+    }
+
+    // ------------------------------------------------ demonstração da construção com água
+
+    private var skinDemo: Block? = null
+    private var skinDemoAt = 0L
+    private val screenMapper = WaterBuildFx.ScreenMapper { b, out ->
+        b.topVertices(wfxTop)
+        out[0] = (wfxTop[0] + wfxTop[4]) * 0.5f
+        out[1] = (wfxTop[1] + wfxTop[5]) * 0.5f
+    }
+
+    /** Cria um bloco de exemplo ao lado do mago e conjura água nele (só na vitrine). */
+    private fun startSkinDemo() {
+        val sc = skinScreen
+        val w = engine.defaultWidth * 0.6f
+        val d = w * 0.62f
+        val hgt = engine.blockHeight * 0.6f
+        val ux = IsoProjection.ux
+        val uy = IsoProjection.uy
+        val cx = sc.wizardX + 250f * layout.u
+        val cy = sc.wizardFeet - 30f * layout.u
+        val ax = cx - (w * ux + d * ux) / 2f
+        val ay = cy - (d * uy - w * uy) / 2f
+        val bx = (ax - IsoProjection.ox) / ux
+        val by = ay + (bx - IsoProjection.xRef) * uy
+        val colors = storeManager.getCurrentTheme().colors
+        val block = Block(bx, by, w, hgt, colors[(skinDemoCount++) % colors.size], d)
+        skinDemo = block
+        skinDemoAt = SystemClock.uptimeMillis()
+        waterFx.start(engine.wizard, block, screenMapper)
+    }
+    private var skinDemoCount = 1
+
+    private fun drawSkinDemo(canvas: Canvas) {
+        val b = skinDemo ?: return
+        val age = SystemClock.uptimeMillis() - skinDemoAt
+        if (age > 3200L) { skinDemo = null; return }
+        b.alpha = if (age > 2600L) (255 * (1f - (age - 2600L) / 600f)).toInt().coerceIn(0, 255) else 255
+        b.draw(canvas)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -794,7 +938,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     return true
                 }
                 if (uiRenderer.wizardSkinButtonBounds.contains(x, y)) {
-                    engine.state = GameState.WIZARD_SKIN
+                    openSkinScreen()
                     return true
                 }
             }
@@ -807,8 +951,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 for (pair in uiRenderer.storeCardBounds) {
                     if (pair.first.contains(x, y)) {
                         val theme = pair.second
-                        if (theme.id == "aquatic") {
-                            storeMessage = "Skin Aquática exclusiva ($1.99) - Em breve!"
+                        if (storeManager.isPremium(theme) && !storeManager.isUnlocked(theme)) {
+                            // compras com dinheiro real ainda não existem: nada é cobrado
+                            storeMessage = "Item premium — compras disponíveis em breve"
                             storeMessageUntil = SystemClock.uptimeMillis() + 1600L
                             return true
                         }

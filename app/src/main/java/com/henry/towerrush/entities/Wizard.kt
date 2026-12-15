@@ -14,10 +14,12 @@ import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.powerups.PowerUpType
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -389,6 +391,58 @@ class Wizard {
         burst(tipScreenX, tipScreenY, 10, 5f * scale)
     }
 
+    // ------------------------------------------------------------ construção com água
+
+    private var conjureT = -1f
+    private var conjureTX = 0f
+    private var conjureTY = 0f
+
+    /** Brilho extra do orbe do cajado durante a conjuração (0..1). */
+    var conjureGlow = 0f; private set
+
+    /** Ponta do cajado em coordenadas de tela (origem do fluxo de água). */
+    val wandTipX: Float get() = tipScreenX
+    val wandTipY: Float get() = tipScreenY
+
+    /** O mago está conjurando água (fluxo saindo do cajado)? */
+    val isConjuring: Boolean get() = conjureT >= 0f
+
+    /**
+     * Skin Aquática: ergue o cajado, aponta para (targetX, targetY) e conjura o fluxo de água
+     * que vira o bloco. Só visual — o bloco já foi colocado pelo motor do jogo.
+     * Funciona com o mago em cena (mascote/retornando); nas apresentações é ignorado.
+     */
+    fun conjureWater(targetX: Float, targetY: Float) {
+        if (phase != Phase.MASCOT && phase != Phase.RETURNING) return
+        conjureT = 0f
+        conjureTX = targetX
+        conjureTY = targetY
+        // interrompe ações longas (deitar/sentar) para a conjuração ficar legível
+        if (action == Action.LIE_DOWN || action == Action.SIT || action == Action.THINK) pickAction(Action.FLOAT, 1.2f)
+    }
+
+    private fun applyConjure(o: Pose) {
+        val k = conjureT
+        // ângulo do ombro direito até o alvo, em coordenadas de tela
+        val shX = x + SHOULDER_X * scale
+        val shY = y + SHOULDER_Y * scale
+        val aim = atan2(conjureTY - shY, conjureTX - shX)
+        if (k < RAISE_TIME) {
+            // 1) ergue o cajado bem alto, braço esticado para cima
+            o.rArm = -1.25f; o.staff = -1.62f; o.lArm = -2.2f
+        } else {
+            // 2) aponta para o ponto de construção (o fluxo sai da ponta)
+            o.rArm = aim * 0.75f - 0.2f; o.staff = aim; o.lArm = -2.45f
+        }
+        o.glow = 1.6f; o.eyeWide = 1.1f; o.brow = 0.45f; o.smile = 0.9f
+        o.mouthOpen = if (k < RAISE_TIME) 0.15f else 0.45f
+        o.lid = 0f; o.lie = 0f; o.sit = 0f; o.think = 0f; o.zzz = 0f
+        val dx = conjureTX - headScreenX
+        val dy = conjureTY - headScreenY
+        val d = hypot(dx, dy).coerceAtLeast(1f)
+        o.lookX = dx / d; o.lookY = dy / d
+    }
+
     /** Nova partida: cancela qualquer evento pendente, mas o mago continua presente. */
     fun onNewGame() {
         currentCards = emptyList()
@@ -481,10 +535,18 @@ class Wizard {
             if (queuedVoiceT <= 0f) { queuedVoice = null; voice(it) }
         }
 
+        if (conjureT >= 0f) {
+            conjureT += dt
+            if (conjureT > CONJURE_TIME || (phase != Phase.MASCOT && phase != Phase.RETURNING)) conjureT = -1f
+        }
+        val glowTarget = if (conjureT >= 0f) 1f - smoothstep(CONJURE_TIME - 0.15f, CONJURE_TIME, conjureT) else 0f
+        conjureGlow += (glowTarget - conjureGlow) * 0.3f
+
         updateMovement(dt)
         updateBlink(dt)
         buildTargetPose()
-        pose.approach(target, 1f - exp(-9f * dt))
+        // a conjuração é um gesto rápido: a pose acompanha mais depressa
+        pose.approach(target, 1f - exp(-(if (conjureT >= 0f) 24f else 9f) * dt))
         computeGeometry()
         updateEmitters()
         updateParticles()
@@ -506,6 +568,12 @@ class Wizard {
             Action.DRIFT to 2.4f, Action.LIE_DOWN to 1.8f, Action.SIT to 1.4f, Action.LOOK_AT_PLAYER to 1.6f,
             Action.LOOK_AROUND to 1.5f, Action.STAFF_FIDDLE to 1.2f, Action.MINI_MAGIC to 2.3f, Action.LAUGH to 2.0f,
             Action.ARM_WAVE to 1.0f, Action.CELEBRATE to 0.5f, Action.THINK to 0.6f, Action.FLOAT to 1.0f
+        )
+        // Maré: sereno, flutua e brinca com a água; de vez em quando, uma onda de animação
+        WizardSkin.AQUA -> arrayOf(
+            Action.DRIFT to 2.2f, Action.LIE_DOWN to 1.2f, Action.SIT to 1.3f, Action.LOOK_AT_PLAYER to 1.3f,
+            Action.LOOK_AROUND to 1.4f, Action.STAFF_FIDDLE to 1.4f, Action.MINI_MAGIC to 2.6f, Action.LAUGH to 1.1f,
+            Action.ARM_WAVE to 1.0f, Action.CELEBRATE to 0.6f, Action.THINK to 0.9f, Action.FLOAT to 2.2f
         )
     }
 
@@ -740,6 +808,7 @@ class Wizard {
             WizardSkin.RED -> { o.anger = 0.12f; o.smile = 0.75f; o.eyeWide = 1.04f }
             WizardSkin.BLUE -> { o.lid = 0.32f; o.smile = 0.55f }
             WizardSkin.PURPLE -> { o.smirk = 0.8f; o.smile = 0.7f; o.lid = 0.26f }
+            WizardSkin.AQUA -> { o.lid = 0.18f; o.smile = 0.65f }
         }
         when (phase) {
             Phase.PRESENTING -> {
@@ -792,6 +861,7 @@ class Wizard {
             }
             else -> applyAction(o)
         }
+        if (conjureT >= 0f && (phase == Phase.MASCOT || phase == Phase.RETURNING)) applyConjure(o)
 
         o.tilt += (vx / scale * 0.03f).coerceIn(-9f, 9f) + o.lean
 
@@ -952,6 +1022,13 @@ class Wizard {
         if (phase != Phase.HIDDEN && skin == WizardSkin.PURPLE && Random.nextInt(24) == 0) {
             spawn(x + (Random.nextFloat() - 0.5f) * 200f * scale, y + 10f * scale, (Random.nextFloat() - 0.5f) * 0.8f * scale, -1.4f * scale, colors, 3)
         }
+        if (phase != Phase.HIDDEN && skin == WizardSkin.AQUA) {
+            // bolhas subindo da nuvem e gotinhas pingando do orbe do cajado
+            if (Random.nextInt(16) == 0)
+                spawn(x + (Random.nextFloat() - 0.5f) * 220f * scale, y + 14f * scale, (Random.nextFloat() - 0.5f) * 0.6f * scale, -1.2f * scale, colors, 3)
+            if (Random.nextInt(26) == 0)
+                spawn(tipScreenX + (Random.nextFloat() - 0.5f) * 10f * scale, tipScreenY + 8f * scale, 0f, 0.6f * scale, colors, 4)
+        }
         if (pose.palmMagic > 0.5f && Random.nextInt(4) == 0) {
             emit(palmScreenX + (Random.nextFloat() - 0.5f) * 30f * scale, palmScreenY, colors, 2.2f)
         }
@@ -980,6 +1057,7 @@ class Wizard {
         WizardSkin.RED -> if (Random.nextInt(3) == 0) 0 else 2
         WizardSkin.BLUE -> if (Random.nextInt(4) == 0) 1 else 0
         WizardSkin.PURPLE -> if (Random.nextInt(3) == 0) 3 else 0
+        WizardSkin.AQUA -> when (Random.nextInt(3)) { 0 -> 3; 1 -> 4; else -> 0 }  // bolhas, gotas e brilhos
     }
 
     private fun spawn(cx: Float, cy: Float, vx0: Float, vy0: Float, colors: IntArray, shape: Int) {
@@ -1021,6 +1099,7 @@ class Wizard {
             pvx[i] *= 0.96f
             pvy[i] = when (pshape[i]) {
                 2, 3 -> pvy[i] * 0.985f - 0.01f * scale          // brasas e bolhas sobem
+                4 -> pvy[i] * 0.99f + 0.09f * scale              // gotas caem
                 else -> pvy[i] * 0.96f + 0.04f * scale
             }
             if (pshape[i] == 3) px[i] += sin(clock * 5f + i) * 0.6f * scale
@@ -1194,6 +1273,44 @@ class Wizard {
             fill.color = withAlpha(skin.sparks[i % skin.sparks.size], (220 * tw).toInt())
             drawSparkle(canvas, -70f + i * 70f + sin(clock + i) * 6f, 26f + (i % 2) * 12f, 5f + 4f * tw)
         }
+        if (skin == WizardSkin.AQUA) drawCloudWater(canvas)
+    }
+
+    /** Nuvem do Maré: faixa de onda na base e gotas que pingam e voltam a se formar. */
+    private fun drawCloudWater(canvas: Canvas) {
+        val s = skin
+        val front = cloudFrontPath()
+        canvas.save()
+        canvas.clipPath(front)
+        path2.reset()
+        val base = 62f
+        path2.moveTo(-170f, base)
+        var xx = -170f
+        while (xx < 170f) {
+            val k = xx + 30f
+            path2.quadTo(xx + 15f, base - 12f + sin(clock * 3f + xx * 0.05f) * 4f, k, base)
+            xx = k
+        }
+        path2.lineTo(170f, 140f); path2.lineTo(-170f, 140f); path2.close()
+        fill.color = withAlpha(s.light, 150)
+        canvas.drawPath(path2, fill)
+        canvas.restore()
+        // gotas penduradas na borda de baixo
+        for (i in 0 until 3) {
+            val ph = (clock * 0.55f + i * 0.37f) % 1f
+            val gx = -70f + i * 70f
+            val gy = 78f + (if (ph > 0.7f) (ph - 0.7f) / 0.3f * 60f else 0f)
+            val r = 5f + 4f * min(1f, ph / 0.7f)
+            val a = if (ph > 0.7f) ((1f - (ph - 0.7f) / 0.3f) * 255f).toInt() else 255
+            dropPath(path2, gx, gy, r)
+            fill.color = withAlpha(s.light, a)
+            canvas.drawPath(path2, fill)
+            stroke.color = withAlpha(CLOUD_INK, a)
+            stroke.strokeWidth = 3f
+            canvas.drawPath(path2, stroke)
+            fill.color = withAlpha(Color.WHITE, a)
+            canvas.drawCircle(gx - r * 0.3f, gy - r * 0.1f, r * 0.3f, fill)
+        }
     }
 
     // ---------------------------------------------------------------- corpo
@@ -1243,6 +1360,12 @@ class Wizard {
                 path.quadTo(-118f + fl, 2f, -96f + fl * 0.8f, -14f)
                 path.quadTo(-80f + fl * 0.7f, 0f, -60f + fl * 0.6f, -18f)
             }
+            WizardSkin.AQUA -> {
+                // barra em ondas que "quebram" para fora
+                path.quadTo(-140f + fl, 4f, -112f + fl * 0.9f, -8f + wave * 0.4f)
+                path.quadTo(-100f + fl * 0.8f, -26f, -86f + fl * 0.8f, -10f)
+                path.quadTo(-74f + fl * 0.7f, 4f, -60f + fl * 0.6f, -16f)
+            }
         }
         path.lineTo(60f + fl * 0.6f, -18f)
         when (s) {
@@ -1254,6 +1377,11 @@ class Wizard {
             WizardSkin.PURPLE -> {
                 path.quadTo(80f + fl * 0.7f, 0f, 96f + fl * 0.8f, -14f)
                 path.quadTo(118f + fl, 2f, 134f + fl - wave, -18f)
+            }
+            WizardSkin.AQUA -> {
+                path.quadTo(74f + fl * 0.7f, 4f, 86f + fl * 0.8f, -10f)
+                path.quadTo(100f + fl * 0.8f, -26f, 112f + fl * 0.9f, -8f - wave * 0.4f)
+                path.quadTo(140f + fl, 4f, 134f + fl - wave, -18f)
             }
         }
         path.lineTo(134f + fl - wave, -18f)
@@ -1286,6 +1414,7 @@ class Wizard {
             WizardSkin.RED -> s.ink to s.lining
             WizardSkin.BLUE -> 0xFFE4EEFF.toInt() to 0xFFE4EEFF.toInt()
             WizardSkin.PURPLE -> s.ink to s.lining
+            WizardSkin.AQUA -> s.trim to s.lining
         }
         val n = 4
         for (i in 0 until n) {
@@ -1306,6 +1435,7 @@ class Wizard {
             WizardSkin.RED -> 0xFF5A2A1E.toInt()
             WizardSkin.BLUE -> 0xFF1F2F70.toInt()
             WizardSkin.PURPLE -> 0xFF3B1866.toInt()
+            WizardSkin.AQUA -> 0xFF0D4F7E.toInt()
         }
         path.reset()
         when (s) {
@@ -1313,6 +1443,15 @@ class Wizard {
                 // botinha arredondada
                 rect.set(cx - 22f + side * 4f, cy - 14f, cx + 22f + side * 4f, cy + 10f)
                 path.addRoundRect(rect, 12f, 12f, Path.Direction.CW)
+            }
+            WizardSkin.AQUA -> {
+                // sapatilha em formato de nadadeira
+                path.moveTo(cx - side * 16f, cy + 10f)
+                path.quadTo(cx - side * 20f, cy - 14f, cx + side * 2f, cy - 12f)
+                path.quadTo(cx + side * 30f, cy - 8f, cx + side * 36f, cy + 2f)
+                path.quadTo(cx + side * 30f, cy + 6f, cx + side * 32f, cy + 12f)
+                path.quadTo(cx + side * 10f, cy + 14f, cx - side * 16f, cy + 10f)
+                path.close()
             }
             else -> {
                 // bico pontudo enrolado (o do Arteiro é bem comprido)
@@ -1377,6 +1516,15 @@ class Wizard {
                 for (i in 1 until xs.size) {
                     val mx = (xs[i - 1] + xs[i]) / 2f
                     path.quadTo(mx, -6f, xs[i], -30f)
+                }
+            }
+            WizardSkin.AQUA -> {
+                // barra de ondas com cristas enroladas (balançam devagar)
+                val xs = floatArrayOf(104f, 52f, 0f, -52f, -104f)
+                for (i in 1 until xs.size) {
+                    val sw = sin(clock * 2f + i) * 3f
+                    path.quadTo(xs[i - 1] - 8f, -6f + sw, (xs[i - 1] + xs[i]) / 2f, -20f)
+                    path.quadTo(xs[i] + 10f, -36f - sw, xs[i], -30f)
                 }
             }
         }
@@ -1467,6 +1615,32 @@ class Wizard {
                 rect.set(-56f, -106f, 56f, -92f)
                 canvas.drawRoundRect(rect, 6f, 6f, fill)
             }
+            WizardSkin.AQUA -> {
+                // espuma branca ondulada acima da barra + ondas bordadas + faixa de pérolas
+                stroke.color = s.lining
+                stroke.strokeWidth = 7f
+                path2.reset()
+                path2.moveTo(-112f, -52f)
+                var xx = -112f
+                while (xx < 112f) {
+                    path2.quadTo(xx + 14f, -62f + sin(clock * 2.4f + xx * 0.04f) * 3f, xx + 28f, -52f)
+                    xx += 28f
+                }
+                canvas.drawPath(path2, stroke)
+                stroke.color = withAlpha(s.trim, 200)
+                stroke.strokeWidth = 4f
+                for (w in intArrayOf(-1, 1)) {
+                    val cx = w * 54f
+                    val cy = -80f + (if (w > 0) 10f else 0f)
+                    rect.set(cx - 16f, cy - 12f, cx + 4f, cy + 8f)
+                    canvas.drawArc(rect, 160f, 220f, false, stroke)
+                    canvas.drawLine(cx + 4f, cy - 2f, cx + 18f, cy + 6f, stroke)
+                }
+                fill.color = s.dark
+                rect.set(-58f, -106f, 58f, -92f)
+                canvas.drawRoundRect(rect, 6f, 6f, fill)
+                for (i in 0 until 5) inkCircle(canvas, -40f + i * 20f, -99f, 5.5f, s.trim, 2.5f)
+            }
         }
     }
 
@@ -1501,6 +1675,27 @@ class Wizard {
                     path.addCircle(cx, cy, 13f, Path.Direction.CW)
                     inked(canvas, path, if (i % 2 == 0) s.lining else s.trim, 4f)
                 }
+            }
+            WizardSkin.AQUA -> {
+                // gola em concha (leque com nervuras) + pérola
+                path.reset()
+                path.moveTo(-66f, -146f)
+                for (i in 0..6) {
+                    val a = PI.toFloat() * (1f - i / 6f)
+                    path.lineTo(cos(a) * 66f, -146f - sin(a) * 26f - 6f)
+                }
+                path.lineTo(66f, -146f)
+                path.quadTo(0f, -128f, -66f, -146f)
+                path.close()
+                inked(canvas, path, s.lining, 5f) {
+                    stroke.color = withAlpha(s.ink, 110)
+                    stroke.strokeWidth = 3f
+                    for (i in 1..5) {
+                        val a = PI.toFloat() * (1f - i / 6f)
+                        canvas.drawLine(0f, -136f, cos(a) * 60f, -146f - sin(a) * 22f, stroke)
+                    }
+                }
+                inkCircle(canvas, 0f, -138f, 8f, s.trim, 3.5f)
             }
         }
     }
@@ -1581,10 +1776,24 @@ class Wizard {
                 path.addRoundRect(rect, w, w, Path.Direction.CW)
             }
         }
-        val wood = when (s) { WizardSkin.RED -> 0xFF3A1F1A.toInt(); WizardSkin.BLUE -> 0xFFE4EEFF.toInt(); else -> 0xFF6E4630.toInt() }
+        val wood = when (s) {
+            WizardSkin.RED -> 0xFF3A1F1A.toInt()
+            WizardSkin.BLUE -> 0xFFE4EEFF.toInt()
+            WizardSkin.AQUA -> 0xFFF6E7C8.toInt()   // madeira clara de praia
+            else -> 0xFF6E4630.toInt()
+        }
         inked(canvas, path, wood, 4.5f) {
             fill.color = withAlpha(Color.BLACK, 50)
             canvas.drawRect(1f, -len, 14f, 0f, fill)
+            if (s == WizardSkin.AQUA) {
+                // faixas de alga enroladas no cabo
+                stroke.color = s.lining
+                stroke.strokeWidth = 5f
+                for (i in 0 until 4) {
+                    val yy = -len * (0.25f + i * 0.14f)
+                    canvas.drawLine(-8f, yy + 6f, 8f, yy - 6f, stroke)
+                }
+            }
         }
         // anel perto da mão
         inkRoundRect(canvas, -9f, -staffBack() - 10f, 9f, -staffBack() + 10f, 4f, if (s == WizardSkin.PURPLE) s.lining else s.trim)
@@ -1636,6 +1845,7 @@ class Wizard {
                     canvas.drawPath(path2, fill)
                 }
             }
+            WizardSkin.AQUA -> drawWaterOrb(canvas, s)
             WizardSkin.PURPLE -> {
                 // espiral + orbe com redemoinho
                 stroke.color = s.ink
@@ -1658,6 +1868,49 @@ class Wizard {
         canvas.restore()
         fill.color = withAlpha(Color.WHITE, (200 * pulse).toInt())
         drawSparkle(canvas, tipX + 10f, tipY - 16f, 6f + 4f * sin(clock * 7f))
+    }
+
+    /**
+     * Ponta do cajado do Maré: garras de coral segurando um orbe de água viva, com nível de
+     * água ondulando por dentro e uma bolha subindo. Brilha mais forte ao conjurar.
+     */
+    private fun drawWaterOrb(canvas: Canvas, s: WizardSkin) {
+        val oy = -30f
+        val r = 20f + 3f * conjureGlow
+        // garras de coral
+        stroke.color = s.ink
+        stroke.strokeWidth = 11f
+        path2.reset()
+        path2.moveTo(-4f, 2f); path2.quadTo(-26f, -8f, -20f, oy + 2f)
+        path2.moveTo(4f, 2f); path2.quadTo(26f, -8f, 20f, oy + 2f)
+        canvas.drawPath(path2, stroke)
+        stroke.color = 0xFFFF8F80.toInt()
+        stroke.strokeWidth = 5f
+        canvas.drawPath(path2, stroke)
+        // orbe
+        softGlow(canvas, 0f, oy, 40f + 30f * conjureGlow, s.glow, (110 + 140 * conjureGlow).toInt().coerceIn(0, 255))
+        path.reset()
+        path.addCircle(0f, oy, r, Path.Direction.CW)
+        inked(canvas, path, withAlpha(0xFFBFF4FF.toInt(), 235), 4f) {
+            // água dentro do orbe, com superfície ondulando
+            fill.color = s.light
+            path2.reset()
+            val lvl = oy + 2f
+            path2.moveTo(-r - 2f, lvl)
+            path2.quadTo(-r * 0.5f, lvl - 6f * sin(clock * 4f), 0f, lvl)
+            path2.quadTo(r * 0.5f, lvl + 6f * sin(clock * 4f), r + 2f, lvl)
+            path2.lineTo(r + 2f, oy + r + 2f); path2.lineTo(-r - 2f, oy + r + 2f); path2.close()
+            canvas.drawPath(path2, fill)
+            fill.color = s.main
+            canvas.drawCircle(4f, oy + r * 0.9f, r * 0.7f, fill)
+            val bp = (clock * 0.8f) % 1f
+            stroke.color = withAlpha(Color.WHITE, ((1f - bp) * 230).toInt())
+            stroke.strokeWidth = 2.5f
+            canvas.drawCircle(-5f + sin(clock * 6f) * 3f, oy + r * 0.6f - bp * r * 1.2f, 3.5f, stroke)
+        }
+        fill.color = withAlpha(Color.WHITE, 220)
+        rect.set(-r * 0.6f, oy - r * 0.75f, -r * 0.05f, oy - r * 0.35f)
+        canvas.drawOval(rect, fill)
     }
 
     private fun drawSpiral(canvas: Canvas, r0: Float, cx: Float, cy: Float) {
@@ -1707,6 +1960,23 @@ class Wizard {
                 canvas.restore()
                 fill.color = withAlpha(Color.WHITE, (240 * a).toInt())
                 drawSparkle(canvas, cx, cy - 4f, 10f * a)
+            }
+            WizardSkin.AQUA -> {
+                // bolha d'água girando na palma, com gotas em órbita
+                canvas.save()
+                canvas.translate(cx, cy)
+                val wob = sin(clock * 5f) * 0.08f
+                canvas.scale(1f + wob, 1f - wob)
+                inkCircle(canvas, 0f, 0f, 18f * a, withAlpha(s.light, 220), 3.5f)
+                fill.color = withAlpha(Color.WHITE, (220 * a).toInt())
+                canvas.drawCircle(-6f * a, -6f * a, 5f * a, fill)
+                canvas.restore()
+                for (i in 0 until 3) {
+                    val ang = clock * 3f + i * 2.094f
+                    dropPath(path2, cx + cos(ang) * 32f * a, cy + sin(ang) * 14f * a, 5f * a)
+                    fill.color = withAlpha(s.glow, (230 * a).toInt())
+                    canvas.drawPath(path2, fill)
+                }
             }
             WizardSkin.PURPLE -> {
                 // malabares com três orbes
@@ -1796,11 +2066,19 @@ class Wizard {
                 path.quadTo(side * 104f, -226f, side * 120f, -234f)
                 path.quadTo(side * 100f, -196f, side * 70f, -188f)
                 path.close()
+            } else if (s == WizardSkin.AQUA) {
+                // orelhas em nadadeira (com raios)
+                path.moveTo(side * 70f, -226f)
+                path.quadTo(side * 100f, -246f, side * 116f, -236f)
+                path.quadTo(side * 104f, -222f, side * 114f, -206f)
+                path.quadTo(side * 98f, -200f, side * 108f, -186f)
+                path.quadTo(side * 86f, -184f, side * 70f, -190f)
+                path.close()
             } else {
                 path.addCircle(side * 78f, -204f, 15f, Path.Direction.CW)
             }
-            inked(canvas, path, s.skinTone, 5f) {
-                fill.color = s.skinShade
+            inked(canvas, path, if (s == WizardSkin.AQUA) s.lining else s.skinTone, 5f) {
+                fill.color = if (s == WizardSkin.AQUA) withAlpha(s.hairShade, 150) else s.skinShade
                 canvas.drawCircle(side * 82f, -206f, 7f, fill)
             }
         }
@@ -1845,6 +2123,24 @@ class Wizard {
                 path.addRoundRect(rect, 60f, 60f, Path.Direction.CW)
                 inked(canvas, path, s.hair, 5f)
             }
+            WizardSkin.AQUA -> {
+                // cabelo de espuma do mar: cachos em onda caindo pelos lados
+                val sw = sin(clock * 2f) * 3f
+                path.reset()
+                path.moveTo(-84f, -276f)
+                path.quadTo(-112f, -240f, -98f + sw, -206f)
+                path.quadTo(-118f + sw, -188f, -100f + sw, -164f)
+                path.quadTo(-84f, -176f, -74f, -190f)
+                path.lineTo(74f, -190f)
+                path.quadTo(84f, -176f, 100f - sw, -164f)
+                path.quadTo(118f - sw, -188f, 98f - sw, -206f)
+                path.quadTo(112f, -240f, 84f, -276f)
+                path.close()
+                inked(canvas, path, s.hair, 5f) {
+                    fill.color = s.hairShade
+                    canvas.drawRect(-130f, -200f, 130f, -150f, fill)
+                }
+            }
         }
     }
 
@@ -1880,6 +2176,22 @@ class Wizard {
                 inked(canvas, path, s.hair, 5f) {
                     fill.color = s.light
                     rect.set(-10f, -266f, 40f, -254f)
+                    canvas.drawOval(rect, fill)
+                }
+            }
+            WizardSkin.AQUA -> {
+                // franja em onda com crista enrolada
+                path.reset()
+                path.moveTo(-70f, -268f)
+                path.quadTo(-62f, -236f, -36f, -240f)
+                path.quadTo(-22f, -262f, 0f, -244f)
+                path.quadTo(18f, -228f, 34f, -244f)
+                path.quadTo(46f, -262f, 66f, -238f)
+                path.quadTo(70f, -256f, 64f, -272f)
+                path.close()
+                inked(canvas, path, s.hair, 5f) {
+                    fill.color = withAlpha(Color.WHITE, 120)
+                    rect.set(-40f, -266f, 10f, -254f)
                     canvas.drawOval(rect, fill)
                 }
             }
@@ -2058,6 +2370,7 @@ class Wizard {
         WizardSkin.RED -> 0xFF8A2A14.toInt()
         WizardSkin.BLUE -> 0xFF7F8CB0.toInt()
         WizardSkin.PURPLE -> 0xFF29133F.toInt()
+        WizardSkin.AQUA -> 0xFF15707A.toInt()
     }
 
     private fun drawNose(canvas: Canvas) {
@@ -2073,6 +2386,10 @@ class Wizard {
             }
             WizardSkin.PURPLE -> {
                 rect.set(-8f, -190f, 8f, -178f)
+                path.addOval(rect, Path.Direction.CW)
+            }
+            WizardSkin.AQUA -> {
+                rect.set(-9f, -192f, 9f, -176f)
                 path.addOval(rect, Path.Direction.CW)
             }
         }
@@ -2155,6 +2472,7 @@ class Wizard {
             WizardSkin.RED -> drawHatRed(canvas)
             WizardSkin.BLUE -> drawHatBlue(canvas)
             WizardSkin.PURPLE -> drawHatPurple(canvas)
+            WizardSkin.AQUA -> drawHatAqua(canvas)
         }
     }
 
@@ -2308,6 +2626,104 @@ class Wizard {
         inked(canvas, path, 0xFFFFF4C8.toInt(), 3.5f)
     }
 
+    /**
+     * Maré: chapéu cuja ponta é uma onda quebrando (crista enrolada com espuma), faixa de
+     * pérolas, concha na frente e uma estrela-do-mar presa na aba.
+     */
+    private fun drawHatAqua(canvas: Canvas) {
+        val s = skin
+        val ps = pose
+        val bend = hatSway * 1.8f + ps.hatDroop * 40f
+        val droop = ps.hatDroop * 50f
+        val swell = sin(clock * 1.8f) * 4f
+        // aba de trás
+        path.reset()
+        rect.set(-110f, -282f, 110f, -244f)
+        path.addOval(rect, Path.Direction.CW)
+        inked(canvas, path, s.dark)
+
+        // copa subindo e virando uma onda que quebra para a esquerda
+        val cx = -6f + bend * 0.5f
+        val cy = -396f + droop + swell
+        path.reset()
+        path.moveTo(-66f, -262f)
+        path.cubicTo(-60f, -312f, -36f, -360f, cx + 4f, cy + 8f)
+        path.cubicTo(cx + 22f, cy - 20f, cx - 30f, cy - 46f, cx - 52f, cy - 18f)
+        path.quadTo(cx - 36f, cy - 30f, cx - 24f, cy - 18f)
+        path.quadTo(cx - 14f, cy - 4f, cx - 32f, cy + 6f)
+        path.quadTo(cx - 6f, cy + 20f, cx + 30f, cy + 22f)
+        path.cubicTo(44f, -330f, 64f, -296f, 68f, -262f)
+        path.quadTo(0f, -252f, -66f, -262f)
+        path.close()
+        inked(canvas, path, s.main) {
+            fill.color = s.dark
+            path2.reset()
+            path2.moveTo(18f, -250f)
+            path2.cubicTo(30f, -300f, 34f, -340f, cx + 20f, cy + 22f)
+            path2.lineTo(160f, cy)
+            path2.lineTo(160f, -240f)
+            path2.close()
+            canvas.drawPath(path2, fill)
+            fill.color = s.light
+            path2.reset()
+            path2.moveTo(-56f, -262f)
+            path2.cubicTo(-50f, -312f, -30f, -352f, cx, cy + 14f)
+            path2.lineTo(cx + 10f, cy + 22f)
+            path2.cubicTo(-20f, -340f, -36f, -300f, -38f, -262f)
+            path2.close()
+            canvas.drawPath(path2, fill)
+            // faixa
+            fill.color = s.dark
+            path2.reset()
+            path2.moveTo(-84f, -292f); path2.quadTo(0f, -280f, 84f, -292f)
+            path2.lineTo(84f, -270f); path2.quadTo(0f, -258f, -84f, -270f); path2.close()
+            canvas.drawPath(path2, fill)
+        }
+        // espuma na crista
+        for (i in 0 until 4) {
+            val fx = cx - 46f + i * 13f
+            val fy = cy - 26f - (if (i % 2 == 0) 4f else 0f) + sin(clock * 3f + i) * 2f
+            inkCircle(canvas, fx, fy, 7f - i * 0.6f, Color.WHITE, 3f)
+        }
+        // pérolas na faixa
+        for (i in 0 until 7) {
+            val px0 = -66f + i * 22f
+            val py0 = -281f + abs(i - 3) * 1.6f
+            inkCircle(canvas, px0, py0, 6f, s.trim, 2.5f)
+        }
+        // concha na frente da faixa
+        path.reset()
+        path.moveTo(-14f, -270f)
+        path.quadTo(-16f, -300f, 0f, -302f)
+        path.quadTo(16f, -300f, 14f, -270f)
+        path.quadTo(0f, -264f, -14f, -270f)
+        path.close()
+        inked(canvas, path, 0xFFFFC2B8.toInt(), 3.5f) {
+            stroke.color = withAlpha(s.ink, 120)
+            stroke.strokeWidth = 2.5f
+            canvas.drawLine(0f, -268f, 0f, -298f, stroke)
+            canvas.drawLine(-6f, -268f, -9f, -294f, stroke)
+            canvas.drawLine(6f, -268f, 9f, -294f, stroke)
+        }
+        // aba da frente
+        path.reset()
+        path.moveTo(-114f, -262f)
+        path.quadTo(0f, -232f, 114f, -262f)
+        path.quadTo(0f, -248f, -114f, -262f)
+        path.close()
+        inked(canvas, path, s.main, 5f)
+        // estrela-do-mar presa na aba
+        path.reset()
+        starPath(path, 84f, -258f, 15f, 0.3f + sin(clock * 1.5f) * 0.08f)
+        inked(canvas, path, 0xFFFFB067.toInt(), 3.5f)
+        fill.color = withAlpha(Color.WHITE, 200)
+        canvas.drawCircle(82f, -262f, 2.5f, fill)
+        // brilho da crista
+        val tw = 0.5f + 0.5f * sin(clock * 2.6f)
+        fill.color = withAlpha(Color.WHITE, (150 + 100 * tw).toInt())
+        drawSparkle(canvas, cx - 54f, cy - 34f, 6f + 3f * tw)
+    }
+
     /** Arteiro: chapéu mole caindo de lado, remendo, faixa menta e guizo balançando. */
     private fun drawHatPurple(canvas: Canvas) {
         val s = skin
@@ -2448,6 +2864,16 @@ class Wizard {
                 fill.color = withAlpha(s.glow, ((90 + 140 * tw) * depth * boost).toInt().coerceIn(0, 255))
                 drawSparkle(canvas, sx, sy, (8f + 5f * tw) * depth)
             }
+            WizardSkin.AQUA -> for (i in 0 until 4) {
+                // gotas em órbita lenta, como uma corrente de água em volta do mago
+                val ang = clock * 0.9f + i * 1.5708f
+                val dx = cos(ang) * 150f
+                val dy = -170f + sin(ang) * 60f
+                val depth = if (sin(ang) < 0f) 0.5f else 1f
+                dropPath(path2, dx, dy, 7f * depth)
+                fill.color = withAlpha(s.light, ((150 + 60 * sin(clock * 3f + i)) * depth * boost).toInt().coerceIn(0, 255))
+                canvas.drawPath(path2, fill)
+            }
             WizardSkin.PURPLE -> for (i in 0 until 3) {
                 // bolhinhas travessas subindo em zigue-zague
                 val ph = (clock * 0.35f + i / 3f) % 1f
@@ -2559,12 +2985,31 @@ class Wizard {
                     stroke.strokeWidth = 2.5f * scale
                     canvas.drawCircle(px[i], py[i], psize[i] * 0.45f * (1.4f - l * 0.4f), stroke)
                 }
+                4 -> {
+                    // gota d'água (lágrima) com brilho
+                    val r = psize[i] * 0.32f * (0.6f + l * 0.4f)
+                    dropPath(path2, px[i], py[i], r)
+                    fill.color = c
+                    canvas.drawPath(path2, fill)
+                    fill.color = withAlpha(Color.WHITE, (al * 0.8f).toInt())
+                    canvas.drawCircle(px[i] - r * 0.3f, py[i] - r * 0.1f, r * 0.28f, fill)
+                }
                 else -> { fill.color = c; canvas.drawCircle(px[i], py[i], psize[i] * 0.35f * l, fill) }
             }
         }
     }
 
     // ---------------------------------------------------------------- primitivas
+
+    /** Gota d'água com centro do bojo em (cx, cy) e raio r (ponta para cima). */
+    private fun dropPath(p: Path, cx: Float, cy: Float, r: Float) {
+        p.reset()
+        p.moveTo(cx, cy - r * 2.1f)
+        p.cubicTo(cx + r * 0.4f, cy - r * 1.2f, cx + r, cy - r * 0.6f, cx + r, cy)
+        p.arcTo(cx - r, cy - r, cx + r, cy + r, 0f, 180f, false)
+        p.cubicTo(cx - r, cy - r * 0.6f, cx - r * 0.4f, cy - r * 1.2f, cx, cy - r * 2.1f)
+        p.close()
+    }
 
     private fun inkRoundRect(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, rad: Float, color: Int) {
         path2.reset()
@@ -2694,6 +3139,9 @@ class Wizard {
         const val PATROL_SPEED = 210f   // unidades locais/s (× escala = px/s)
         const val BLINK_TIME = 0.15f
         const val REACT_END = 0.5f
+        /** Construção com água: erguer o cajado (s) e duração total do gesto (s). */
+        const val RAISE_TIME = 0.1f
+        const val CONJURE_TIME = 0.62f
         const val LAUNCH_AT = 1.1f
         const val IMPACT_AT = 1.75f
         const val RETURN_AT = 2.15f

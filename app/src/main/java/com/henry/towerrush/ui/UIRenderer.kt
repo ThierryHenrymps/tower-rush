@@ -69,7 +69,8 @@ class UIRenderer(private val storeManager: StoreManager) {
     }
 
     private companion object {
-        const val VERSUS_BUTTON_Y = 0.655f
+        /** Linha com os botões Loja e Duelo 1v1. */
+        const val BUTTON_ROW_Y = 0.86f
         const val GO_BLOCK_H = 1130f
     }
 
@@ -135,9 +136,10 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     /** Entrada do modo 1v1 (Duelo de Magos). */
     private fun drawVersusButton(canvas: Canvas, width: Float, height: Float, u: Float, time: Long) {
-        val cy = height * VERSUS_BUTTON_Y
-        versusButtonBounds.set(width / 2f - 240f * u, cy - 52f * u, width / 2f + 240f * u, cy + 52f * u)
-        val r = 52f * u
+        // mesma linha da loja, à direita dela
+        val cy = height * BUTTON_ROW_Y
+        versusButtonBounds.set(width / 2f + 10f * u, cy - 70f * u, width / 2f + 440f * u, cy + 70f * u)
+        val r = 70f * u
         val glow = 0.5f + 0.5f * sin(time / 400.0).toFloat()
         strokePaint.shader = null
         strokePaint.color = 0xFFFF4FA3.toInt()
@@ -160,8 +162,8 @@ class UIRenderer(private val storeManager: StoreManager) {
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = blackFace
         textPaint.color = Color.WHITE
-        textPaint.textSize = 40f * u
-        canvas.drawText("⚔  DUELO 1v1", width / 2f, cy + 14f * u, textPaint)
+        textPaint.textSize = 46f * u
+        canvas.drawText("⚔ DUELO 1v1", versusButtonBounds.centerX(), cy + 16f * u, textPaint)
     }
 
     private fun drawBotRankingButton(canvas: Canvas, width: Float, height: Float, u: Float) {
@@ -178,8 +180,8 @@ class UIRenderer(private val storeManager: StoreManager) {
     }
 
     private fun drawStoreButton(canvas: Canvas, width: Float, height: Float, u: Float) {
-        val cy = height * 0.86f
-        storeButtonBounds.set(width / 2f - 240f * u, cy - 70f * u, width / 2f + 240f * u, cy + 70f * u)
+        val cy = height * BUTTON_ROW_Y
+        storeButtonBounds.set(width / 2f - 440f * u, cy - 70f * u, width / 2f - 10f * u, cy + 70f * u)
         val r = 70f * u
         if (glowShader == null || glowShaderW != width) {
             glowShaderW = width
@@ -203,7 +205,7 @@ class UIRenderer(private val storeManager: StoreManager) {
         strokePaint.shader = null
 
         // sacola
-        val bx = storeButtonBounds.left + 108f * u
+        val bx = storeButtonBounds.left + 82f * u
         rect2.set(bx - 30f * u, cy - 14f * u, bx + 30f * u, cy + 40f * u)
         fillPaint.color = Color.WHITE
         canvas.drawRoundRect(rect2, 12f * u, 12f * u, fillPaint)
@@ -217,14 +219,14 @@ class UIRenderer(private val storeManager: StoreManager) {
         // divisor + texto + seta
         strokePaint.color = 0x55FFFFFF
         strokePaint.strokeWidth = 3f * u
-        canvas.drawLine(storeButtonBounds.left + 178f * u, cy - 34f * u, storeButtonBounds.left + 178f * u, cy + 34f * u, strokePaint)
+        canvas.drawLine(storeButtonBounds.left + 146f * u, cy - 34f * u, storeButtonBounds.left + 146f * u, cy + 34f * u, strokePaint)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.typeface = boldFace
         textPaint.color = Color.WHITE
-        textPaint.textSize = 54f * u
-        canvas.drawText("STORE", storeButtonBounds.left + 214f * u, cy + 19f * u, textPaint)
+        textPaint.textSize = 50f * u
+        canvas.drawText("STORE", storeButtonBounds.left + 172f * u, cy + 18f * u, textPaint)
         textPaint.textAlign = Paint.Align.CENTER
-        val ax = storeButtonBounds.right - 62f * u
+        val ax = storeButtonBounds.right - 46f * u
         strokePaint.color = Color.WHITE
         strokePaint.strokeWidth = 7f * u
         strokePaint.strokeCap = Paint.Cap.ROUND
@@ -932,7 +934,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
             val unlocked = storeManager.isUnlocked(theme)
             val selected = theme.id == selectedId
-            val isAquaticPremium = theme.id == "aquatic"
+            val isPremium = storeManager.isPremium(theme)
             drawGlass(
                 canvas, r, 30f * u,
                 if (unlocked) 0xB3180A44.toInt() else 0xB30E0626.toInt(),
@@ -948,7 +950,7 @@ class UIRenderer(private val storeManager: StoreManager) {
             // nome
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.typeface = boldFace
-            textPaint.color = if (unlocked || isAquaticPremium) Color.WHITE else 0xFFC9BCE6.toInt()
+            textPaint.color = if (unlocked || isPremium) Color.WHITE else 0xFFC9BCE6.toInt()
             textPaint.textSize = 38f * u
             canvas.drawText(theme.name, r.left + 28f * u, r.top + 62f * u, textPaint)
 
@@ -985,11 +987,18 @@ class UIRenderer(private val storeManager: StoreManager) {
                 textPaint.color = 0xFF9BFFC9.toInt()
                 textPaint.textSize = 28f * u
                 canvas.drawText("EQUIPADO", r.left + 72f * u, fy + 2f * u, textPaint)
-            } else if (isAquaticPremium) {
+            } else if (isPremium) {
                 textPaint.typeface = boldFace
-                textPaint.color = 0xFFFFE27A.toInt()
-                textPaint.textSize = 28f * u
-                canvas.drawText("⭐ $1.99", r.left + 28f * u, fy + 2f * u, textPaint)
+                textPaint.textSize = 26f * u
+                if (unlocked) {
+                    // premium liberado (compra verificada ou liberação de teste)
+                    textPaint.color = 0xFF7FE9FF.toInt()
+                    val tag = if (storeManager.isPreviewOnly(theme)) "⭐ PREMIUM · teste" else "⭐ PREMIUM"
+                    canvas.drawText(tag, r.left + 28f * u, fy + 2f * u, textPaint)
+                } else {
+                    textPaint.color = 0xFFFFE27A.toInt()
+                    canvas.drawText("⭐ ${storeManager.priceLabel(theme) ?: "Premium"}", r.left + 28f * u, fy + 2f * u, textPaint)
+                }
             } else if (unlocked) {
                 textPaint.typeface = mediumFace
                 textPaint.color = 0xFFE0D2FF.toInt()

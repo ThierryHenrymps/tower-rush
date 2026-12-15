@@ -22,6 +22,9 @@ class GameEngine(
     val wizard = Wizard()
     val powerUpManager = PowerUpManager()
 
+    /** Mago equipado (validado pelo CosmeticsManager; ver GameView). */
+    var equippedWizard: () -> String = { prefs.wizardColor }
+
     var state: GameState = GameState.START
     var score: Int = 0
     var screenWidth: Float = 0f
@@ -78,7 +81,7 @@ class GameEngine(
         activeDebuffMessage = null
         hasRevivedThisGame = false
         pendingShrinkCurse = false
-        wizard.skinColor = prefs.wizardColor
+        wizard.skinColor = equippedWizard()
         powerUpManager.reset()
         wizard.onNewGame() // o mago continua presente: só cancela eventos pendentes
         tower.clear()

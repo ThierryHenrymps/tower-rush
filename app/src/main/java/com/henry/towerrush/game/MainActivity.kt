@@ -3,6 +3,7 @@ package com.henry.towerrush.game
 import android.app.Activity
 import android.graphics.Color
 import android.os.Build
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsets
@@ -40,6 +41,8 @@ class MainActivity : Activity() {
         }
 
         gameView = GameView(this)
+        // as teclas de volume controlam o volume de mídia (o canal do jogo), mesmo entre um som e outro
+        volumeControlStream = AudioManager.STREAM_MUSIC
         setContentView(gameView)
         hideSystemUI()
     }

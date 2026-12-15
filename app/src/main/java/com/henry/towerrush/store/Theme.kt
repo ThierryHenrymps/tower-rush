@@ -1,6 +1,9 @@
 package com.henry.towerrush.store
 
 import android.graphics.Color
+import com.henry.towerrush.cosmetics.CosmeticCatalog
+import com.henry.towerrush.cosmetics.CosmeticType
+import com.henry.towerrush.cosmetics.CosmeticsManager
 import com.henry.towerrush.data.GamePreferences
 
 data class Theme(
@@ -10,7 +13,7 @@ data class Theme(
     val colors: List<Int>
 )
 
-class StoreManager(private val prefs: GamePreferences) {
+class StoreManager(private val prefs: GamePreferences, private val cosmetics: CosmeticsManager) {
     val themes = listOf(
         Theme("aurora", "Aurora", 0, listOf(
             Color.parseColor("#B7A6F6"), Color.parseColor("#A4B2FA"),
@@ -48,26 +51,44 @@ class StoreManager(private val prefs: GamePreferences) {
         ))
     )
 
+    /** Item premium correspondente (temas pagos com dinheiro real), ou null para temas comuns. */
+    fun premiumItem(theme: Theme) = CosmeticCatalog.find(theme.id, CosmeticType.BLOCK_THEME)
+
+    fun isPremium(theme: Theme): Boolean = premiumItem(theme) != null
+
+    /** Tema premium liberado só pela flag de teste (para a loja sinalizar isso). */
+    fun isPreviewOnly(theme: Theme): Boolean = premiumItem(theme)?.let { cosmetics.isPreviewOnly(it) } ?: false
+
+    fun priceLabel(theme: Theme): String? = premiumItem(theme)?.let { cosmetics.priceLabel(it) }
+
+    /** Tema equipado; se for premium e não estiver mais liberado, volta ao padrão. */
     fun getCurrentTheme(): Theme {
-        return themes.find { it.id == prefs.selectedThemeId } ?: themes.first()
+        val t = themes.find { it.id == prefs.selectedThemeId } ?: themes.first()
+        return if (isUnlocked(t)) t else themes.first()
     }
 
     val coins: Int get() = prefs.coins
 
     fun isUnlocked(theme: Theme): Boolean {
-        if (theme.id == "aquatic") return false
-        return prefs.getUnlockedThemes().contains(theme.id)
+        premiumItem(theme)?.let { return cosmetics.isUnlocked(it) }
+        return theme.price == 0 || prefs.getUnlockedThemes().contains(theme.id)
     }
 
+    /** Temas premium nunca são comprados com moedas. */
     fun canPurchase(theme: Theme): Boolean {
-        if (theme.id == "aquatic") return false
+        if (isPremium(theme)) return false
         return prefs.coins >= theme.price
     }
 
+    /** Equipa (temas liberados) ou compra com moedas. Premium bloqueado: false, sem cobrança. */
     fun purchaseAndEquip(theme: Theme): Boolean {
-        if (theme.id == "aquatic") return false
+        if (isPremium(theme)) {
+            if (!isUnlocked(theme)) return false
+            prefs.selectedThemeId = theme.id
+            return true
+        }
         val unlocked = prefs.getUnlockedThemes()
-        if (unlocked.contains(theme.id)) {
+        if (unlocked.contains(theme.id) || theme.price == 0) {
             prefs.selectedThemeId = theme.id
             return true
         }

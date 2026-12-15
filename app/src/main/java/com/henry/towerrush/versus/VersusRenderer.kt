@@ -52,6 +52,9 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
 
     // ================================================================ partida
 
+    /** Desenho extra em tela logo abaixo do mago do jogador (ex.: fluxo de água da skin Aquática). */
+    var beforePlayerWizard: ((Canvas) -> Unit)? = null
+
     fun draw(canvas: Canvas, e: VersusEngine, now: Long) {
         val l = e.layout
         val w = l.width
@@ -76,6 +79,7 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         if (e.botEvent != null) drawBotBubble(canvas, e, time)
         e.botWizard.draw(canvas)
         if (e.playerEvent != null) drawPlayerCards(canvas, e, time)
+        beforePlayerWizard?.invoke(canvas)
         e.playerWizard.draw(canvas)
 
         if (e.phase == VersusEngine.Phase.COUNTDOWN) drawCountdown(canvas, e, w, h)

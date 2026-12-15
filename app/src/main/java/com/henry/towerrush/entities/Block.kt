@@ -12,6 +12,7 @@ import com.henry.towerrush.ui.ColorUtils
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -32,6 +33,14 @@ class Block(
 
     /** Marca (uptimeMillis) do encaixe; 0 = sem animação. */
     var landedAtMs: Long = 0L
+
+    /**
+     * Construção com água (skin Aquática): instante (uptimeMillis) em que a água chega e o
+     * bloco começa a se materializar; 0 = bloco já sólido. Só muda o DESENHO — posição,
+     * tamanho e colisão do bloco são os mesmos desde o encaixe.
+     */
+    var waterFormStartMs: Long = 0L
+    var waterFormDurationMs: Long = 300L
 
     // posição do vértice esquerdo da face superior, em coordenadas de mundo/tela
     val ax: Float get() = IsoProjection.ox + x * IsoProjection.ux
@@ -130,6 +139,104 @@ class Block(
 
     fun draw(canvas: Canvas) {
         if (builtWidth != width || builtVersion != IsoProjection.version) rebuild()
+        if (waterFormStartMs != 0L) {
+            val now = SystemClock.uptimeMillis()
+            val k = (now - waterFormStartMs).toFloat() / waterFormDurationMs
+            if (k >= 1f) {
+                waterFormStartMs = 0L
+            } else {
+                drawWaterForming(canvas, k, now)
+                return
+            }
+        }
+        drawSolid(canvas)
+    }
+
+    private val formClip = Path()
+    private val waterFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val waterLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    /**
+     * Materialização aquática: antes da água chegar (k < 0) só um contorno-fantasma marca o
+     * lugar; depois a água enche a silhueta de baixo para cima e o bloco "solidifica" por
+     * baixo dela, com uma superfície ondulada brilhante no nível da água.
+     */
+    private fun drawWaterForming(canvas: Canvas, k: Float, now: Long) {
+        val px = ax
+        val py = ay
+        val t = (now % 100_000L) / 1000f
+        canvas.save()
+        canvas.translate(px, py)
+        val top = -ly                       // topo da silhueta (relativo)
+        val bottom = dyp + height           // base da silhueta (relativo)
+        val right = lx + dxp
+        if (k < 0f) {
+            // fantasma: onde o bloco vai surgir
+            waterLine.color = 0x666FE6FF
+            waterLine.strokeWidth = max(2f, height * 0.03f)
+            canvas.drawPath(topPath, waterLine)
+            canvas.drawPath(leftPath, waterLine)
+            canvas.drawPath(rightPath, waterLine)
+            canvas.restore()
+            return
+        }
+        val e = 1f - (1f - k) * (1f - k)
+        // 1) água translúcida ocupando a silhueta inteira (condensando)
+        waterFill.shader = null
+        waterFill.color = ColorUtils.withAlpha(0xFF6FE6FF.toInt(), (110 * (1f - k * 0.6f)).toInt())
+        canvas.drawPath(leftPath, waterFill)
+        canvas.drawPath(rightPath, waterFill)
+        waterFill.color = ColorUtils.withAlpha(0xFFBFF6FF.toInt(), (130 * (1f - k * 0.6f)).toInt())
+        canvas.drawPath(topPath, waterFill)
+        // 2) bloco sólido aparecendo de baixo para cima, sob uma superfície de onda
+        val level = bottom - (bottom - top + 6f) * e
+        val amp = height * 0.07f * (1f - k)
+        formClip.reset()
+        formClip.moveTo(-4f, level)
+        val steps = 10
+        for (i in 1..steps) {
+            val xx = -4f + (right + 8f) * i / steps
+            formClip.lineTo(xx, level + sin(xx * 0.06f + t * 14f) * amp)
+        }
+        formClip.lineTo(right + 4f, bottom + 6f)
+        formClip.lineTo(-4f, bottom + 6f)
+        formClip.close()
+        canvas.save()
+        canvas.clipPath(formClip)
+        canvas.translate(-px, -py)
+        drawSolid(canvas)
+        canvas.restore()
+        // 3) véu de água sobre a parte já sólida, sumindo ao final
+        canvas.save()
+        canvas.clipPath(formClip)
+        waterFill.color = ColorUtils.withAlpha(0xFF2EA8E6.toInt(), (150 * (1f - k)).toInt())
+        canvas.drawPath(leftPath, waterFill)
+        canvas.drawPath(rightPath, waterFill)
+        canvas.drawPath(topPath, waterFill)
+        canvas.restore()
+        // 4) linha brilhante da superfície (recortada à silhueta)
+        canvas.save()
+        formClip.reset()
+        formClip.addPath(leftPath); formClip.addPath(rightPath); formClip.addPath(topPath)
+        canvas.clipPath(formClip)
+        waterLine.color = ColorUtils.withAlpha(Color.WHITE, (230 * (1f - k * 0.5f)).toInt())
+        waterLine.strokeWidth = max(2.5f, height * 0.045f)
+        var prevX = -4f
+        var prevY = level + sin(prevX * 0.06f + t * 14f) * amp
+        for (i in 1..steps) {
+            val xx = -4f + (right + 8f) * i / steps
+            val yy = level + sin(xx * 0.06f + t * 14f) * amp
+            canvas.drawLine(prevX, prevY, xx, yy, waterLine)
+            prevX = xx; prevY = yy
+        }
+        canvas.restore()
+        canvas.restore()
+    }
+
+    private fun drawSolid(canvas: Canvas) {
         val layered = alpha < 255
         val px = ax
         val py = ay
@@ -146,7 +253,9 @@ class Block(
             val scale = if (edgeW > 0f) edgeW / 570f else 1f
             val modelH = if (scale > 0f) height / scale else 167.2f
             val depthRatio = if (width > 0f) depth * (570f / width) else 353.4f
-            val adjustedTime = if (landedAtMs == 0L) (SystemClock.uptimeMillis() * 0.4f).toLong() else SystemClock.uptimeMillis()
+            // velocidade da água ajustável (AQUA_ANIM_SPEED); o bloco em movimento ondula mais devagar
+            val speed = AQUA_ANIM_SPEED * (if (landedAtMs == 0L) AQUA_MOVING_FACTOR else 1f)
+            val adjustedTime = (SystemClock.uptimeMillis() * speed).toLong()
             waterSkin.draw(canvas, cx, cy, scale, adjustedTime, x.toInt() + y.toInt(), 570f, depthRatio, modelH)
             if (layered) canvas.restore()
             return
@@ -175,6 +284,7 @@ class Block(
     /** Sombra projetada por [upper] sobre a face superior deste bloco. */
     fun drawShadowOf(canvas: Canvas, upper: Block) {
         if (isAquatic || upper.isAquatic) return
+        if (upper.waterFormStartMs != 0L || waterFormStartMs != 0L) return   // ainda é água
         if (builtWidth != width || builtVersion != IsoProjection.version) rebuild()
         canvas.save()
         canvas.translate(ax, ay)
@@ -200,5 +310,12 @@ class Block(
         shadowPath.lineTo(px + l1 + d1, py - l2 + d2); shadowPath.lineTo(px + d1, py + d2)
         shadowPath.close()
         canvas.drawPath(shadowPath, shadowPaint)
+    }
+
+    companion object {
+        /** Velocidade da animação da água do tema Aquático (1 = normal; 0.5 = metade; 2 = dobro). */
+        const val AQUA_ANIM_SPEED = 1f
+        /** Fator extra enquanto o bloco ainda está se movendo (ondula mais calmo). */
+        const val AQUA_MOVING_FACTOR = 0.4f
     }
 }

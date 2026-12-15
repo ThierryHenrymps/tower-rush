@@ -21,6 +21,9 @@ android {
 
     buildTypes {
         debug {
+            // Liberação TEMPORÁRIA de skins premium para desenvolvimento/teste (sem cobrança).
+            // Não conta como compra: a posse real só vem do EntitlementStore (Google Play Billing).
+            buildConfigField("boolean", "PREMIUM_PREVIEW_UNLOCK", "true")
             buildConfigField("String", "REWARDED_AD_UNIT_ID", "\"ca-app-pub-3940256099942544/5224354917\"")
             buildConfigField("String", "INTERSTITIAL_AD_UNIT_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
             manifestPlaceholders["admob_app_id"] = "ca-app-pub-3940256099942544~3347511713"
@@ -29,6 +32,8 @@ android {
             optimization {
                 enable = false
             }
+            // Em produção, skins premium só são liberadas por compra verificada.
+            buildConfigField("boolean", "PREMIUM_PREVIEW_UNLOCK", "false")
             buildConfigField("String", "REWARDED_AD_UNIT_ID", "\"ca-app-pub-8068625672174694/6547556342\"")
             buildConfigField("String", "INTERSTITIAL_AD_UNIT_ID", "\"ca-app-pub-8068625672174694/8327541871\"")
             manifestPlaceholders["admob_app_id"] = "ca-app-pub-8068625672174694~2799883020"
