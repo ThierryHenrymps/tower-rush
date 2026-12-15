@@ -15,6 +15,8 @@ class GamePreferences(context: Context) {
         private const val KEY_COMPLETED_MATCHES = "completed_matches"
         private const val KEY_MUSIC_VOLUME = "music_volume"
         private const val KEY_WIZARD_COLOR = "wizard_color"
+        private const val KEY_SFX_VOLUME = "sfx_volume"
+        private const val KEY_SFX_ENABLED = "sfx_enabled"
     }
 
     var highScore: Int
@@ -38,6 +40,15 @@ class GamePreferences(context: Context) {
     var musicVolume: Float
         get() = prefs.getFloat(KEY_MUSIC_VOLUME, 0.4f)
         set(value) = prefs.edit().putFloat(KEY_MUSIC_VOLUME, value.coerceIn(0f, 1f)).apply()
+
+    /** Volume dos efeitos sonoros (blocos, mago, magia), independente da música. */
+    var sfxVolume: Float
+        get() = prefs.getFloat(KEY_SFX_VOLUME, 0.8f)
+        set(value) = prefs.edit().putFloat(KEY_SFX_VOLUME, value.coerceIn(0f, 1f)).apply()
+
+    var sfxEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SFX_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_SFX_ENABLED, value).apply()
 
     var wizardColor: String
         get() = prefs.getString(KEY_WIZARD_COLOR, "red") ?: "red"

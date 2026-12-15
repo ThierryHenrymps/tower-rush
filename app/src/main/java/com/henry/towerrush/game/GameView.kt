@@ -16,6 +16,7 @@ import com.henry.towerrush.entities.Block
 import com.henry.towerrush.entities.IsoProjection
 import com.henry.towerrush.entities.Tower
 import com.henry.towerrush.media.SoundManager
+import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.media.aquatic.icon.MenuWaterTower
 import com.henry.towerrush.store.StoreManager
 import com.henry.towerrush.ui.BackgroundRenderer
@@ -46,6 +47,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val topFace = FloatArray(8)
     /** Base da nuvem do mago na partida (px de tela) — a câmera mantém os blocos abaixo dela. */
     private var wizardBottomY = 0f
+    private val goAnchor = FloatArray(2)
+    private var gameOverAtMs = 0L
+    /** Qual controle deslizante está sendo arrastado nas configurações (0 = nenhum, 1 = música, 2 = efeitos). */
+    private var activeSlider = 0
 
     private var pulseAlpha = 255
     private var pulseAscending = false
@@ -69,12 +74,22 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     init {
         holder.addCallback(this)
         isFocusable = true
+        soundManager.sfxVolume = prefs.sfxVolume
+        soundManager.sfxEnabled = prefs.sfxEnabled
+        // Sons do mago só tocam nas telas em que ele aparece (respeitando volume/ativação dos efeitos)
+        engine.wizard.soundListener = { sfx -> if (wizardAudible()) { android.util.Log.d("TRDBG", "SFX $sfx") /*TEMP-DEBUG*/; soundManager.playWizard(sfx) } }
         // Áreas seguras (notch, câmera, barras do sistema): o cenário ocupa a tela toda,
         // mas HUD e botões ficam fora dessas regiões.
         setOnApplyWindowInsetsListener { _, insets ->
             applySafeInsets(insets)
             insets
         }
+    }
+
+    private fun wizardAudible(): Boolean = isRunning && when (engine.state) {
+        GameState.START, GameState.PLAYING, GameState.WIZARD_SELECTION, GameState.WIZARD_SKIN,
+        GameState.GAME_OVER, GameState.NEW_RECORD -> true
+        else -> false
     }
 
     @Suppress("DEPRECATION")
@@ -158,7 +173,34 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
 
+    // TEMP-DEBUG-BEGIN
+    @Volatile var debugCmd: String? = null
+    private fun runDebug() {
+        val c = debugCmd ?: return
+        debugCmd = null
+        val parts = c.split(":")
+        when (parts[0]) {
+            "act" -> engine.wizard.debugForce(com.henry.towerrush.entities.Wizard.Action.valueOf(parts[1]))
+            "play" -> engine.startNewGame()
+            "summon" -> engine.debugSummon()
+            "curse" -> engine.debugCurse(parts[1].toFloat())
+            "dims" -> engine.debugDims()
+            "over" -> engine.state = GameState.GAME_OVER
+            "record" -> engine.state = GameState.NEW_RECORD
+            "pickT" -> { towerTopScreen(spellTarget); engine.selectPowerUp(com.henry.towerrush.powerups.PowerUpType.valueOf(parts[1]), spellTarget[0], spellTarget[1]) }
+            "pick" -> {
+                val r = uiRenderer.powerUpCardBounds.getOrNull(parts[1].toInt()) ?: return
+                if (!engine.wizard.acceptingChoice) return
+                towerTopScreen(spellTarget)
+                engine.selectPowerUp(r.second, spellTarget[0], spellTarget[1])
+            }
+            "wx" -> android.util.Log.d("TRDBG", "WX ${engine.wizard.x} ${engine.wizard.y} action=${engine.wizard.action} w=$width")
+        }
+    }
+    // TEMP-DEBUG-END
+
     private fun update() {
+        runDebug()
         engine.wizard.skinColor = prefs.wizardColor
         engine.update()
         frameTime = SystemClock.uptimeMillis() - startTimeMs
@@ -178,6 +220,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             } else if (engine.state == GameState.START) {
                 soundManager.stopNewRecord()
                 soundManager.startBackgroundMusic()
+            }
+            if (engine.state == GameState.GAME_OVER || engine.state == GameState.NEW_RECORD) {
+                gameOverAtMs = SystemClock.uptimeMillis()
             }
             if ((engine.state == GameState.GAME_OVER || engine.state == GameState.NEW_RECORD) &&
                 lastState == GameState.PLAYING
@@ -221,10 +266,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         var target = if (following && top != null) (height * 0.43f - top.y).coerceAtLeast(0f) else 0f
         // Em telas mais baixas, desce o enquadramento o suficiente para que o ponto mais alto
         // do bloco em movimento (no extremo direito do trajeto) passe abaixo do mago e do HUD.
-        val mv = engine.movingBlock
-        if (following && top != null && mv != null && wizardBottomY > 0f) {
-            val xMax = width - mv.width - mv.height * 0.5f
-            val highest = mv.y - (xMax - IsoProjection.xRef) * IsoProjection.uy - mv.width * IsoProjection.uy
+        if (following && top != null && wizardBottomY > 0f) {
+            // bloco em movimento (ou o próximo, enquanto o mago apresenta os poderes)
+            val mv = engine.movingBlock
+            val mvW = mv?.width ?: top.width
+            val mvY = mv?.y ?: (top.y - top.height)
+            val xMax = width - mvW - top.height * 0.5f
+            val highest = mvY - (xMax - IsoProjection.xRef) * IsoProjection.uy - mvW * IsoProjection.uy
             val needed = wizardBottomY + 12f * layout.worldScale - highest
             if (needed > target) target = needed
         }
@@ -249,13 +297,21 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 wz.setHome(cx, h * 0.58f, s, 70f * s, max(0f, w - layout.safeRight - 140f * s - cx))
                 wz.clearLookTarget()
             }
+            GameState.GAME_OVER, GameState.NEW_RECORD -> {
+                // sentado no canto do card de pontuação da tela de derrota
+                uiRenderer.gameOverWizardAnchor(layout.contentWidth, layout.contentHeight, goAnchor)
+                val s = u * 0.6f
+                wz.setHome(layout.contentLeft + goAnchor[0], layout.contentTop + goAnchor[1], s, 0f, 0f)
+                wz.clearLookTarget()
+            }
             else -> {
-                // canto superior direito, abaixo do HUD e acima da área de jogo
+                // Faixa de patrulha: toda a largura útil, abaixo do placar e acima dos blocos.
+                // A meia-largura visual do mago (nuvem/cajado/brilhos) é ~150 unidades locais.
                 val s = ws * 0.68f
-                // meia-largura visual do mago (nuvem/cajado/brilhos) ≈ 140 unidades locais
-                val cx = w - layout.safeRight - 165f * s
-                val feet = layout.contentTop + 140f * u + 360f * s
-                wz.setHome(cx, feet, s, 120f * s, 25f * s)
+                val lo = layout.safeLeft + 150f * s
+                val hi = w - layout.safeRight - 165f * s
+                val feet = layout.contentTop + 205f * u + 372f * s
+                wz.setHome(hi, feet, s, max(0f, hi - lo), 0f)
                 wizardBottomY = feet + 55f * s
                 val mv = engine.movingBlock
                 if (engine.state == GameState.PLAYING && mv != null) {
@@ -345,7 +401,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     drawShowcase(canvas, w, h)
                 }
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                ui(canvas) { cw, ch -> uiRenderer.drawSettings(canvas, cw, ch, prefs.musicVolume) }
+                ui(canvas) { cw, ch -> uiRenderer.drawSettings(canvas, cw, ch, prefs.musicVolume, prefs.sfxVolume, prefs.sfxEnabled) }
             }
             GameState.WIZARD_SKIN -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -373,14 +429,14 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.GAME_OVER, GameState.NEW_RECORD -> {
                 drawTower(canvas, h, null)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                wizard.draw(canvas)
                 ui(canvas) { cw, ch ->
                     uiRenderer.drawGameOver(
-                        canvas, cw, ch, engine.score, prefs.highScore,
+                        canvas, cw, ch, engine.score, prefs.highScore, engine.state == GameState.NEW_RECORD,
                         engine.hasRevivedThisGame, adMobManager.isRewardedLoaded(), adMobManager.isRewardedLoading(),
-                        frameTime
+                        frameTime, SystemClock.uptimeMillis() - gameOverAtMs
                     )
                 }
+                wizard.draw(canvas) // por cima do card, integrado à composição
             }
             else -> {}
         }
@@ -451,6 +507,21 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     // ------------------------------------------------------------------ toque
 
+    /** Sai da tela de derrota (contagem de partidas + interstitial preservados) e executa [then]. */
+    private fun leaveGameOver(then: () -> Unit) {
+        soundManager.stopNewRecord()
+        soundManager.startBackgroundMusic()
+        prefs.completedMatchesCount++
+        if (prefs.completedMatchesCount >= 4 && adMobManager.isInterstitialLoaded()) {
+            adMobManager.showInterstitialAd(context as Activity) {
+                prefs.completedMatchesCount = 0
+                then()
+            }
+        } else {
+            then()
+        }
+    }
+
     fun handleBackPress(): Boolean {
         if (engine.state != GameState.START && engine.state != GameState.PLAYING) {
             engine.state = GameState.START
@@ -470,11 +541,39 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     engine.state = GameState.START
                     return true
                 }
-                if (uiRenderer.volumeSliderBounds.contains(x, y) || event.action == MotionEvent.ACTION_MOVE) {
-                    val vol = ((x - uiRenderer.volumeSliderBounds.left) / uiRenderer.volumeSliderBounds.width()).coerceIn(0f, 1f)
-                    prefs.musicVolume = vol
-                    soundManager.setMusicVolume(vol)
-                    return true
+                val music = uiRenderer.volumeSliderBounds
+                val sfx = uiRenderer.sfxSliderBounds
+                val grab = 40f * layout.u // área de toque maior que a barra
+                if (event.action == MotionEvent.ACTION_DOWN) {
+                    if (uiRenderer.sfxToggleBounds.contains(x, y)) {
+                        prefs.sfxEnabled = !prefs.sfxEnabled
+                        soundManager.sfxEnabled = prefs.sfxEnabled
+                        soundManager.playWizard(WizardSfx.TWINKLE)
+                        activeSlider = 0
+                        return true
+                    }
+                    activeSlider = when {
+                        y in music.top - grab..music.bottom + grab && x in music.left - grab..music.right + grab -> 1
+                        y in sfx.top - grab..sfx.bottom + grab && x in sfx.left - grab..sfx.right + grab -> 2
+                        else -> 0
+                    }
+                }
+                when (activeSlider) {
+                    1 -> {
+                        val vol = ((x - music.left) / music.width()).coerceIn(0f, 1f)
+                        prefs.musicVolume = vol
+                        soundManager.setMusicVolume(vol)
+                    }
+                    2 -> {
+                        val vol = ((x - sfx.left) / sfx.width()).coerceIn(0f, 1f)
+                        prefs.sfxVolume = vol
+                        soundManager.sfxVolume = vol
+                        if (!prefs.sfxEnabled && vol > 0f) {
+                            prefs.sfxEnabled = true
+                            soundManager.sfxEnabled = true
+                        }
+                        if (event.action == MotionEvent.ACTION_DOWN) soundManager.playBlockPlace() // prévia
+                    }
                 }
                 return true
             }
@@ -570,17 +669,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     }
                     return true
                 }
-                
-                soundManager.stopNewRecord()
-                soundManager.startBackgroundMusic()
-                prefs.completedMatchesCount++
-                if (prefs.completedMatchesCount >= 4 && adMobManager.isInterstitialLoaded()) {
-                    adMobManager.showInterstitialAd(context as Activity) {
-                        prefs.completedMatchesCount = 0
-                        engine.state = GameState.START
-                    }
-                } else {
-                    engine.state = GameState.START
+                // evita que toques rápidos da partida acionem um botão sem querer
+                if (SystemClock.uptimeMillis() - gameOverAtMs < 650L) return true
+                when {
+                    uiRenderer.playAgainButtonBounds.contains(x, y) -> leaveGameOver { engine.startNewGame() }
+                    uiRenderer.gameOverMenuButtonBounds.contains(x, y) -> leaveGameOver { engine.state = GameState.START }
                 }
                 return true
             }

@@ -6,6 +6,7 @@ import com.henry.towerrush.entities.Block
 import com.henry.towerrush.entities.IsoProjection
 import com.henry.towerrush.entities.Tower
 import com.henry.towerrush.entities.Wizard
+import com.henry.towerrush.powerups.CurseRules
 import com.henry.towerrush.powerups.PowerUpManager
 import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.store.StoreManager
@@ -40,6 +41,9 @@ class GameEngine(
     private var movingRight = true
     private var stackCount = 0
 
+    /** Maldição "Bloco Encolhido" pendente: vale para o PRÓXIMO bloco gerado. */
+    private var pendingShrinkCurse = false
+
     // Informações do último encaixe, usadas só pelos efeitos visuais.
     var placementCount: Int = 0
         private set
@@ -73,6 +77,7 @@ class GameEngine(
         wizardSummonCount = 0
         activeDebuffMessage = null
         hasRevivedThisGame = false
+        pendingShrinkCurse = false
         wizard.skinColor = prefs.wizardColor
         powerUpManager.reset()
         wizard.onNewGame() // o mago continua presente: só cancela eventos pendentes
@@ -102,6 +107,10 @@ class GameEngine(
         if (powerUpManager.isMagicBlockActive) {
             nextWidth = (nextWidth * 1.3f).coerceAtMost(screenWidth)
             powerUpManager.isMagicBlockActive = false
+        }
+        if (pendingShrinkCurse) {
+            nextWidth = CurseRules.shrunkWidth(nextWidth, MIN_CURSE_WIDTH * unit)
+            pendingShrinkCurse = false
         }
 
         val theme = storeManager.getCurrentTheme()
@@ -213,6 +222,9 @@ class GameEngine(
 
         // Verificação de aparição do Mago a cada 10 blocos
         if (stackCount % 10 == 0) {
+            // O bloco que acabou de encaixar já faz parte da torre: soltamos a referência para
+            // que nenhuma maldição/efeito altere a geometria de um bloco empilhado.
+            movingBlock = null
             wizardSummonCount++
             wizard.summon()
             if (wizardSummonCount % 2 == 0) {
@@ -228,6 +240,25 @@ class GameEngine(
     }
 
 
+    // TEMP-DEBUG-BEGIN
+    fun debugSummon() {
+        if (state != GameState.PLAYING) return
+        movingBlock = null; wizardSummonCount++; wizard.summon(); activeDebuffMessage = null
+        state = GameState.WIZARD_SELECTION
+    }
+    fun debugCurse(refWidth: Float) {
+        if (state != GameState.PLAYING) return
+        val top = tower.getTopBlock() ?: return
+        top.width = refWidth * unit
+        android.util.Log.d("TRDBG", "CURSE before: top=${top.width / unit} moving=${movingBlock?.width?.div(unit)}")
+        movingBlock = null; wizardSummonCount = 1; wizard.summon()
+        activeDebuffMessage = "⚠️ Maldição do Mago: Bloco Encolhido!"; pendingShrinkCurse = true
+        android.util.Log.d("TRDBG", "CURSE applied: top=${top.width / unit}")
+        state = GameState.WIZARD_SELECTION
+    }
+    fun debugDims() = android.util.Log.d("TRDBG", "DIMS top=${tower.getTopBlock()?.width?.div(unit)} next=${movingBlock?.width?.div(unit)} towerTopIdx=${tower.stackedBlocks.size}")
+    // TEMP-DEBUG-END
+
     private fun applyRandomDebuff() {
         val debuffs = listOf(
             "⚠️ Maldição do Mago: Velocidade Turbinada!",
@@ -238,7 +269,8 @@ class GameEngine(
         activeDebuffMessage = debuffs[choice]
         when (choice) {
             0 -> moveSpeed *= 1.35f
-            1 -> movingBlock?.let { it.width = (it.width * 0.75f).coerceAtLeast(80f * unit) }
+            // aplicada em spawnNextBlock(), sobre o próximo bloco — nunca sobre o já empilhado
+            1 -> pendingShrinkCurse = true
             2 -> movingRight = !movingRight
         }
     }
@@ -279,5 +311,7 @@ class GameEngine(
         const val ZOOM = 1.9f
         // blocos maiores => trajeto menor; a velocidade é reduzida para manter o mesmo ritmo
         const val SPEED_SCALE = 0.55f
+        // piso do encolhimento da maldição (unidades de referência, como antes: 80)
+        const val MIN_CURSE_WIDTH = 80f
     }
 }

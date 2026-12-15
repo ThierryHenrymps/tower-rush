@@ -45,7 +45,8 @@ class UIRenderer(private val storeManager: StoreManager) {
     val wizardSkinCloseBounds = RectF()
     val volumeSliderBounds = RectF()
     val reviveButtonBounds = RectF()
-    val gameOverRestartButtonBounds = RectF()
+    val sfxSliderBounds = RectF()
+    val sfxToggleBounds = RectF()
     val powerUpCardBounds = mutableListOf<Pair<RectF, PowerUpType>>()
     val storeCardBounds = mutableListOf<Pair<RectF, Theme>>()
     val storeCloseBounds = RectF()
@@ -65,6 +66,10 @@ class UIRenderer(private val storeManager: StoreManager) {
     /** Preenche a tela inteira (inclusive notch/barras), não só a área segura. */
     private fun drawFullScreen(canvas: Canvas, width: Float, height: Float, paint: Paint) {
         canvas.drawRect(-bleedL, -bleedT, width + bleedR, height + bleedB, paint)
+    }
+
+    private companion object {
+        const val GO_BLOCK_H = 1130f
     }
 
     private var logo: Bitmap? = null
@@ -328,145 +333,473 @@ class UIRenderer(private val storeManager: StoreManager) {
         if (line.isNotEmpty()) canvas.drawText(line, cx, yy, textPaint)
     }
 
-    // ------------------------------------------------------------------ game over
+    // ------------------------------------------------------------------ game over (redesign)
 
-    private fun drawVolumetricClouds(canvas: Canvas, width: Float, height: Float, time: Long) {
-        val u = width / 941f
-        val t = time / 1000f
+    val playAgainButtonBounds = RectF()
+    val gameOverMenuButtonBounds = RectF()
 
-        // Gradiente do céu entre as nuvens
-        val skyGrad = LinearGradient(
-            0f, 0f, 0f, height,
-            intArrayOf(0xFF0F0535.toInt(), 0xFF350B48.toInt(), 0xFF7A1528.toInt()),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-        )
-        fillPaint.shader = skyGrad
-        drawFullScreen(canvas, width, height, fillPaint)
-        fillPaint.shader = null
+    private var goTitle: Bitmap? = null
+    private var goTitleKey = ""
+    private var goClouds: Array<Bitmap> = emptyArray()
+    private var goCloudW = 0
+    private val goPx = FloatArray(46)
+    private val goPy = FloatArray(46)
+    private val goPs = FloatArray(46)
+    private val goPv = FloatArray(46)
+    private val goPh = FloatArray(46)
+    private val goColors = intArrayOf(0xFFFFFFFF.toInt(), 0xFF9FF4FF.toInt(), 0xFFFFB6F0.toInt(), 0xFFFFE27A.toInt())
+    private val goRays = Path()
+    private var goShaderKey = ""
+    private var goBackShader: Shader? = null
+    private var goAuraShader: Shader? = null
+    private var goTitleAura: Shader? = null
+    private var goCardFill: Shader? = null
+    private var goCardBorder: Shader? = null
+    private var goCardGlow: Shader? = null
+    private var goPlayFill: Shader? = null
+    private var goScoreFill: Shader? = null
+    private var goGoldFill: Shader? = null
 
-        // Iluminação suave atrás das nuvens
-        glowShader = RadialGradient(
-            width * 0.5f, height * 0.38f, width * 0.85f,
-            intArrayOf(0x66FF7B9C.toInt(), 0x33B58CFF.toInt(), 0x00000000),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-        )
-        fillPaint.shader = glowShader
-        drawFullScreen(canvas, width, height, fillPaint)
-        fillPaint.shader = null
-
-        // Camada 1 de nuvens (Nuvens superiores profundas)
-        fillPaint.color = 0x35FFFFFF
-        val c1Shift = (sin(t * 0.4f) * 25f * u)
-        rect2.set(-80f * u + c1Shift, -50f * u, width * 0.48f + c1Shift, 180f * u)
-        canvas.drawOval(rect2, fillPaint)
-        rect2.set(width * 0.36f + c1Shift, -70f * u, width * 0.86f + c1Shift, 160f * u)
-        canvas.drawOval(rect2, fillPaint)
-        rect2.set(width * 0.66f + c1Shift, -40f * u, width * 1.16f + c1Shift, 190f * u)
-        canvas.drawOval(rect2, fillPaint)
-
-        // Camada 2 de nuvens (Nuvens inferiores macias volumétricas)
-        fillPaint.color = 0x55F2E6FF.toInt()
-        val c2Shift = (cos(t * 0.3f) * 35f * u)
-        rect2.set(-110f * u + c2Shift, height - 190f * u, width * 0.52f + c2Shift, height + 90f * u)
-        canvas.drawOval(rect2, fillPaint)
-        rect2.set(width * 0.38f + c2Shift, height - 230f * u, width * 0.92f + c2Shift, height + 100f * u)
-        canvas.drawOval(rect2, fillPaint)
-        rect2.set(width * 0.70f + c2Shift, height - 170f * u, width * 1.20f + c2Shift, height + 80f * u)
-        canvas.drawOval(rect2, fillPaint)
-
-        // Partículas brilhantes flutuando entre as nuvens
-        for (i in 0 until 14) {
-            val sparkX = (width * ((i * 0.08f + t * 0.035f) % 1.0f))
-            val sparkY = (height * 0.15f + sin(t + i * 1.5f) * height * 0.28f)
-            val sparkAlpha = (110 + 130 * sin(t * 2.8f + i)).toInt().coerceIn(0, 255)
-            fillPaint.color = (sparkAlpha shl 24) or 0x00FFE27A
-            canvas.drawCircle(sparkX, sparkY, 4.5f * u + sin(t * 3.5f + i) * 2f * u, fillPaint)
+    init {
+        val r = java.util.Random(11)
+        for (i in goPx.indices) {
+            goPx[i] = r.nextFloat(); goPy[i] = r.nextFloat()
+            goPs[i] = 0.5f + r.nextFloat(); goPv[i] = 0.02f + r.nextFloat() * 0.05f
+            goPh[i] = r.nextFloat() * 6.28f
         }
     }
 
+    /** Topo do bloco central da tela de derrota (mesma conta usada no desenho e pelo mago). */
+    private fun gameOverTop(height: Float, u: Float): Float = ((height - GO_BLOCK_H * u) * 0.42f).coerceAtLeast(30f * u)
+
+    /** Onde o mago fica na tela de derrota: sentado no canto do card de pontuação (coord. de conteúdo). */
+    fun gameOverWizardAnchor(width: Float, height: Float, out: FloatArray) {
+        val u = width / 941f
+        val cardTop = gameOverTop(height, u) + 250f * u
+        out[0] = width / 2f + 330f * u - 92f * u
+        out[1] = cardTop + 4f * u
+    }
+
+    private fun ensureGameOverAssets(width: Float, height: Float, u: Float, newRecord: Boolean) {
+        val titleKey = "${u}_$newRecord"
+        if (goTitle == null || goTitleKey != titleKey) {
+            goTitle?.recycle()
+            goTitleKey = titleKey
+            val tw = (860f * u).toInt().coerceAtLeast(64)
+            val th = (230f * u).toInt().coerceAtLeast(32)
+            val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            if (newRecord) {
+                fancyText(c, "NOVO RECORDE!", tw / 2f, 170f * u, 760f * u, 0xFFFFF4C2.toInt(), 0xFFFFC53D.toInt(), 0xFFB8650F.toInt(), 11f * u, 0xFF3A1206.toInt())
+            } else {
+                fancyText(c, "FIM DE JOGO", tw / 2f, 170f * u, 700f * u, 0xFFFFFFFF.toInt(), 0xFFF3B7FF.toInt(), 0xFF8A2FD6.toInt(), 12f * u, 0xFF1D0A45.toInt())
+            }
+            goTitle = bmp
+        }
+        val cw = (width * 0.75f).toInt().coerceAtLeast(64)
+        if (goClouds.isEmpty() || goCloudW != cw) {
+            for (b in goClouds) b.recycle()
+            goCloudW = cw
+            goClouds = Array(3) { buildGoCloud(cw, (cw * 0.42f).toInt().coerceAtLeast(32), it) }
+        }
+        val key = "${width}_${height}_$u"
+        if (key != goShaderKey) {
+            goShaderKey = key
+            val top0 = gameOverTop(height, u)
+            val cardTop = top0 + 250f * u
+            val cy = cardTop + 200f * u
+            goBackShader = LinearGradient(
+                0f, -bleedT, 0f, height + bleedB,
+                intArrayOf(0xF00B0632.toInt(), 0xEC24106A.toInt(), 0xE6551C9A.toInt(), 0xE2A0258F.toInt(), 0xE8D0418C.toInt()),
+                floatArrayOf(0f, 0.3f, 0.58f, 0.82f, 1f), Shader.TileMode.CLAMP
+            )
+            goAuraShader = RadialGradient(
+                width / 2f, cy, 560f * u,
+                intArrayOf(0x88FF4FD8.toInt(), 0x447B5CFF, 0x2200E5FF, 0x00000000),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f), Shader.TileMode.CLAMP
+            )
+            goTitleAura = RadialGradient(
+                width / 2f, top0 + 130f * u, 420f * u,
+                intArrayOf(0x66B58CFF, 0x2200E5FF, 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            goCardFill = LinearGradient(
+                0f, cardTop, 0f, cardTop + 400f * u,
+                intArrayOf(0x5CFFFFFF, 0x26FFFFFF, 0x14FFFFFF), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            )
+            goCardBorder = LinearGradient(
+                0f, cardTop, 0f, cardTop + 400f * u, 0xE6FFFFFF.toInt(), 0x33FFFFFF, Shader.TileMode.CLAMP
+            )
+            goCardGlow = LinearGradient(
+                width / 2f - 330f * u, 0f, width / 2f + 330f * u, 0f,
+                intArrayOf(0xFF00E5FF.toInt(), 0xFFB57BFF.toInt(), 0xFFFF4FD8.toInt()), null, Shader.TileMode.CLAMP
+            )
+            goPlayFill = LinearGradient(
+                width / 2f - 300f * u, 0f, width / 2f + 300f * u, 0f,
+                intArrayOf(0xFFFF4FB8.toInt(), 0xFFB23BF0.toInt(), 0xFF5B5CFF.toInt()), null, Shader.TileMode.CLAMP
+            )
+            goScoreFill = LinearGradient(
+                0f, cardTop + 120f * u, 0f, cardTop + 280f * u,
+                0xFFFFFFFF.toInt(), 0xFF8FF0FF.toInt(), Shader.TileMode.CLAMP
+            )
+            goGoldFill = LinearGradient(
+                width / 2f - 200f * u, 0f, width / 2f + 200f * u, 0f,
+                intArrayOf(0xFFFFC53D.toInt(), 0xFFFFE9A0.toInt(), 0xFFF29A1F.toInt()), null, Shader.TileMode.CLAMP
+            )
+        }
+    }
+
+    private fun buildGoCloud(sw: Int, sh: Int, variant: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rnd = java.util.Random(300L + variant)
+        val w = sw.toFloat()
+        val h = sh.toFloat()
+        // sombra/volume na base (lilás) e topo claro com brilho
+        for (i in 0 until 7) {
+            val cx = w * (0.1f + 0.8f * i / 6f)
+            val r = h * (0.30f + 0.12f * rnd.nextFloat())
+            p.shader = RadialGradient(cx, h * 0.66f, r, intArrayOf(0xD8A27BEA.toInt(), 0x00A27BEA), null, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, h * 0.66f, r, p)
+        }
+        for (i in 0 until 6) {
+            val cx = w * (0.16f + 0.68f * i / 5f) + (rnd.nextFloat() - 0.5f) * w * 0.05f
+            val cy = h * (0.46f - 0.12f * kotlin.math.sin(i * 1.4f))
+            val r = h * (0.30f + 0.18f * rnd.nextFloat())
+            p.shader = RadialGradient(
+                cx - r * 0.2f, cy - r * 0.25f, r,
+                intArrayOf(0xF2FFFFFF.toInt(), 0xCCF1E4FF.toInt(), 0x00E9D8FF), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            c.drawCircle(cx, cy, r, p)
+        }
+        return bmp
+    }
+
+    private fun drawGoBackdrop(canvas: Canvas, width: Float, height: Float, u: Float, t: Float, cardCy: Float, titleCy: Float) {
+        // gradiente principal (semi-opaco: a torre aparece bem de leve ao fundo, integrando a cena)
+        fillPaint.shader = goBackShader
+        drawFullScreen(canvas, width, height, fillPaint)
+
+        // raios de luz girando bem devagar atrás do card
+        goRays.reset()
+        val rayLen = 1100f * u
+        for (i in 0 until 14) {
+            val a = Math.toRadians((t * 5.0 + i * (360.0 / 14))).toFloat()
+            val da = 0.07f
+            goRays.moveTo(width / 2f, cardCy)
+            goRays.lineTo(width / 2f + cos(a - da) * rayLen, cardCy + sin(a - da) * rayLen)
+            goRays.lineTo(width / 2f + cos(a + da) * rayLen, cardCy + sin(a + da) * rayLen)
+            goRays.close()
+        }
+        fillPaint.shader = RadialGradient(width / 2f, cardCy, rayLen, 0x30FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        canvas.drawPath(goRays, fillPaint)
+
+        // auras pulsantes
+        val pulse = 0.8f + 0.2f * sin(t * 1.8f)
+        fillPaint.shader = goAuraShader
+        fillPaint.alpha = (255 * pulse).toInt()
+        drawFullScreen(canvas, width, height, fillPaint)
+        fillPaint.shader = goTitleAura
+        fillPaint.alpha = (255 * (1.2f - pulse * 0.4f)).toInt().coerceIn(0, 255)
+        drawFullScreen(canvas, width, height, fillPaint)
+        fillPaint.shader = null
+        fillPaint.alpha = 255
+
+        // nuvens em camadas (profundidade por escala, opacidade e velocidade)
+        val cw = goCloudW.toFloat()
+        drawGoCloud(canvas, 0, -0.25f * cw + sin(t * 0.20f) * 30f * u, -90f * u - bleedT * 0.3f, 0.8f, 90)
+        drawGoCloud(canvas, 2, width - cw * 0.65f + cos(t * 0.17f) * 30f * u, -70f * u - bleedT * 0.3f, 0.75f, 80)
+        drawGoCloud(canvas, 1, -0.35f * cw + sin(t * 0.25f) * 40f * u, height - cw * 0.42f * 0.85f + bleedB * 0.4f, 0.95f, 140)
+        drawGoCloud(canvas, 0, width - cw * 0.7f + cos(t * 0.22f) * 45f * u, height - cw * 0.42f * 0.75f + bleedB * 0.5f, 1.05f, 175)
+        drawGoCloud(canvas, 2, width * 0.18f + sin(t * 0.3f + 1f) * 50f * u, height - cw * 0.42f * 0.55f + bleedB * 0.6f, 1.15f, 235)
+
+        // partículas brilhantes subindo
+        for (i in goPx.indices) {
+            val yy = (((goPy[i] - t * goPv[i]) % 1f) + 1f) % 1f
+            val px = -bleedL + goPx[i] * (width + bleedL + bleedR) + sin(t * 0.8f + goPh[i]) * 14f * u
+            val py = -bleedT + yy * (height + bleedT + bleedB)
+            val tw = 0.5f + 0.5f * sin(t * 3f + goPh[i])
+            val c = goColors[i % goColors.size]
+            val s = goPs[i] * u
+            if (i % 3 == 0) {
+                fillPaint.color = ColorUtils.withAlpha(c, (200 * tw).toInt())
+                drawSparkle(canvas, px, py, 10f * s * (0.6f + tw * 0.4f))
+            } else {
+                fillPaint.color = ColorUtils.withAlpha(c, (40 * tw).toInt())
+                canvas.drawCircle(px, py, 7f * s, fillPaint)
+                fillPaint.color = ColorUtils.withAlpha(c, (210 * tw).toInt())
+                canvas.drawCircle(px, py, 2.6f * s, fillPaint)
+            }
+        }
+    }
+
+    private fun drawGoCloud(canvas: Canvas, idx: Int, x: Float, y: Float, scale: Float, alpha: Int) {
+        if (goClouds.isEmpty()) return
+        val b = goClouds[idx % goClouds.size]
+        bitmapPaint.alpha = alpha
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(scale, scale)
+        canvas.drawBitmap(b, 0f, 0f, bitmapPaint)
+        canvas.restore()
+        bitmapPaint.alpha = 255
+    }
+
+    private fun drawSparkle(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        path.reset()
+        path.moveTo(cx, cy - r); path.lineTo(cx + r * 0.28f, cy - r * 0.28f)
+        path.lineTo(cx + r, cy); path.lineTo(cx + r * 0.28f, cy + r * 0.28f)
+        path.lineTo(cx, cy + r); path.lineTo(cx - r * 0.28f, cy + r * 0.28f)
+        path.lineTo(cx - r, cy); path.lineTo(cx - r * 0.28f, cy - r * 0.28f)
+        path.close()
+        canvas.drawPath(path, fillPaint)
+    }
+
+    /** Sombra suave falsa (camadas), barata e compatível com aceleração por hardware. */
+    private fun softShadow(canvas: Canvas, r: RectF, radius: Float, u: Float, color: Int = 0x2A12002E) {
+        for (i in 1..3) {
+            val g = i * 7f * u
+            rect2.set(r.left - g * 0.6f, r.top + g * 0.9f, r.right + g * 0.6f, r.bottom + g * 1.5f)
+            fillPaint.shader = null
+            fillPaint.color = color
+            canvas.drawRoundRect(rect2, radius + g, radius + g, fillPaint)
+        }
+    }
+
+    private fun easeOutBack(p: Float): Float {
+        val c1 = 1.70158f
+        val q = p - 1f
+        return 1f + (c1 + 1f) * q * q * q + c1 * q * q
+    }
+
+    /** Entrada escalonada: retorna a escala (com leve "pulo") e aplica alpha/deslocamento. */
+    private inline fun entrance(canvas: Canvas, elapsed: Float, delay: Float, cx: Float, cy: Float, u: Float, block: () -> Unit) {
+        val p = ((elapsed - delay) / 0.45f).coerceIn(0f, 1f)
+        if (p <= 0f) return
+        val s = 0.85f + 0.15f * easeOutBack(p)
+        val save = if (p < 1f) canvas.saveLayerAlpha(null, (p * 255).toInt()) else canvas.save()
+        canvas.translate(0f, (1f - p) * 50f * u)
+        canvas.scale(s, s, cx, cy)
+        block()
+        canvas.restoreToCount(save)
+    }
+
     fun drawGameOver(
-        canvas: Canvas, width: Float, height: Float, score: Int, high: Int,
+        canvas: Canvas, width: Float, height: Float, score: Int, high: Int, isNewRecord: Boolean,
         hasRevived: Boolean, adLoaded: Boolean, adLoading: Boolean,
-        time: Long = 0L
+        time: Long, elapsedMs: Long
     ) {
         val u = width / 941f
-        drawVolumetricClouds(canvas, width, height, time)
+        val t = time / 1000f
+        val e = elapsedMs / 1000f
+        val cx = width / 2f
+        ensureGameOverAssets(width, height, u, isNewRecord)
 
-        rect.set(width * 0.5f - 410f * u, height * 0.5f - 450f * u, width * 0.5f + 410f * u, height * 0.5f + 450f * u)
-        drawGlass(canvas, rect, 56f * u, 0xE62A0D18.toInt(), 0x88FFAAAA.toInt())
+        val top0 = gameOverTop(height, u)
+        val cardTop = top0 + 250f * u
+        val cardW = 660f * u
+        val cardH = 400f * u
+        val cardCy = cardTop + cardH / 2f
+        drawGoBackdrop(canvas, width, height, u, t, cardCy, top0 + 115f * u)
 
-        textPaint.typeface = blackFace
-        textPaint.color = Color.WHITE
-        textPaint.textSize = 62f * u
-        canvas.drawText("FIM DE JOGO", width / 2f, rect.top + 95f * u, textPaint)
-
-        // Pontuação
-        textPaint.typeface = mediumFace
-        textPaint.color = 0xFFFFD4D4.toInt()
-        textPaint.textSize = 28f * u
-        canvas.drawText("Pontuação da Partida", width / 2f, rect.top + 165f * u, textPaint)
-
-        textPaint.typeface = blackFace
-        textPaint.color = Color.WHITE
-        textPaint.textSize = 80f * u
-        canvas.drawText(score.toString(), width / 2f, rect.top + 250f * u, textPaint)
-
-        // Recorde / Novo Recorde
-        textPaint.typeface = mediumFace
-        textPaint.textSize = 26f * u
-        val isNewRecord = score > high
-        if (isNewRecord) {
-            textPaint.color = 0xFFFFE27A.toInt()
-            canvas.drawText("🎉 NOVO RECORDE PESSOAL!", width / 2f, rect.top + 315f * u, textPaint)
-        } else {
-            textPaint.color = 0xFFFFD4D4.toInt()
-            canvas.drawText("Recorde: $high", width / 2f, rect.top + 315f * u, textPaint)
+        // ---- título (bitmap com relevo + brilhos ao redor)
+        entrance(canvas, e, 0f, cx, top0 + 115f * u, u) {
+            val bob = sin(t * 1.6f) * 5f * u
+            goTitle?.let { canvas.drawBitmap(it, cx - it.width / 2f, top0 + bob, bitmapPaint) }
+            for (i in 0 until 4) {
+                val tw = 0.5f + 0.5f * sin(t * 3.2f + i * 1.7f)
+                fillPaint.shader = null
+                fillPaint.color = ColorUtils.withAlpha(if (i % 2 == 0) 0xFFFFE27A.toInt() else 0xFF9FF4FF.toInt(), (230 * tw).toInt())
+                val sx = cx + (if (i < 2) -1 else 1) * (380f + (i % 2) * 40f) * u
+                val sy = top0 + (70f + (i % 2) * 90f) * u + bob
+                drawSparkle(canvas, sx, sy, (14f + 10f * tw) * u)
+            }
         }
 
-        // Botão Reviver com Anúncio
-        if (!hasRevived) {
-            val btnW = 640f * u
-            val btnH = 96f * u
-            val btnTop = rect.top + 360f * u
-            reviveButtonBounds.set(width / 2f - btnW / 2f, btnTop, width / 2f + btnW / 2f, btnTop + btnH)
-
-            fillPaint.color = if (adLoaded) 0xFF991530.toInt() else 0xFF552233.toInt()
-            canvas.drawRoundRect(reviveButtonBounds, btnH / 2f, btnH / 2f, fillPaint)
-            strokePaint.shader = null
-            strokePaint.color = 0xAAFFFFFF.toInt()
+        // ---- card de pontuação (glassmorphism + borda iluminada + brilho externo)
+        entrance(canvas, e, 0.12f, cx, cardCy, u) {
+            rect.set(cx - cardW / 2f, cardTop, cx + cardW / 2f, cardTop + cardH)
+            val rr = 56f * u
+            softShadow(canvas, rect, rr, u)
+            strokePaint.shader = goCardGlow
+            strokePaint.alpha = (90 + 50 * sin(t * 2f)).toInt()
+            strokePaint.strokeWidth = 16f * u
+            canvas.drawRoundRect(rect, rr, rr, strokePaint)
+            strokePaint.alpha = 255
+            fillPaint.shader = null
+            fillPaint.color = 0x7A1A0A4A
+            canvas.drawRoundRect(rect, rr, rr, fillPaint)
+            fillPaint.shader = goCardFill
+            canvas.drawRoundRect(rect, rr, rr, fillPaint)
+            fillPaint.shader = null
+            strokePaint.shader = goCardBorder
             strokePaint.strokeWidth = 3.5f * u
-            canvas.drawRoundRect(reviveButtonBounds, btnH / 2f, btnH / 2f, strokePaint)
+            canvas.drawRoundRect(rect, rr, rr, strokePaint)
+            strokePaint.shader = null
+            // reflexo superior
+            strokePaint.color = 0x55FFFFFF
+            strokePaint.strokeWidth = 5f * u
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            canvas.drawLine(rect.left + 70f * u, rect.top + 18f * u, rect.left + 250f * u, rect.top + 18f * u, strokePaint)
+            strokePaint.strokeCap = Paint.Cap.BUTT
 
+            // rótulo
+            textPaint.shader = null
             textPaint.typeface = boldFace
-            textPaint.color = Color.WHITE
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.letterSpacing = 0.18f
             textPaint.textSize = 28f * u
-            val btnText = when {
-                adLoaded -> "🎬 ASSISTIR ANÚNCIO PARA REVIVER"
-                adLoading -> "⏳ CARREGANDO ANÚNCIO..."
-                else -> "🔄 CARREGAR ANÚNCIO (TENTAR)"
+            textPaint.color = 0xFFE6D9FF.toInt()
+            canvas.drawText("PONTUAÇÃO FINAL", cx, cardTop + 78f * u, textPaint)
+            textPaint.letterSpacing = 0f
+
+            // número com contagem animada
+            val cp = ((e - 0.3f) / 0.9f).coerceIn(0f, 1f)
+            val shown = (score * (1f - (1f - cp) * (1f - cp) * (1f - cp))).toInt()
+            val base = cardTop + 262f * u
+            textPaint.typeface = blackFace
+            textPaint.textSize = 176f * u
+            textPaint.style = Paint.Style.STROKE
+            textPaint.strokeJoin = Paint.Join.ROUND
+            textPaint.strokeWidth = 18f * u
+            textPaint.color = 0xFF1D0A45.toInt()
+            canvas.drawText(shown.toString(), cx, base + 8f * u, textPaint)
+            canvas.drawText(shown.toString(), cx, base, textPaint)
+            textPaint.style = Paint.Style.FILL
+            textPaint.shader = goScoreFill
+            canvas.drawText(shown.toString(), cx, base, textPaint)
+            textPaint.shader = null
+
+            // pílula do recorde
+            val pw = if (isNewRecord) 430f * u else 380f * u
+            rect.set(cx - pw / 2f, cardTop + 296f * u, cx + pw / 2f, cardTop + 370f * u)
+            if (isNewRecord) {
+                val glow = 0.6f + 0.4f * sin(t * 4f)
+                strokePaint.color = ColorUtils.withAlpha(0xFFFFE27A.toInt(), (120 * glow).toInt())
+                strokePaint.strokeWidth = 12f * u
+                canvas.drawRoundRect(rect, 37f * u, 37f * u, strokePaint)
+                fillPaint.shader = goGoldFill
+                canvas.drawRoundRect(rect, 37f * u, 37f * u, fillPaint)
+                fillPaint.shader = null
+                drawCrownIcon(canvas, rect.left + 52f * u, rect.centerY() - 16f * u, 44f * u, 32f * u, 0xFF8A3E00.toInt())
+                textPaint.typeface = blackFace
+                textPaint.textSize = 32f * u
+                textPaint.color = 0xFF5A2400.toInt()
+                canvas.drawText("NOVO RECORDE!", rect.centerX() + 26f * u, rect.centerY() + 11f * u, textPaint)
+            } else {
+                fillPaint.color = 0x661A0A44
+                canvas.drawRoundRect(rect, 37f * u, 37f * u, fillPaint)
+                strokePaint.color = 0x55FFE27A
+                strokePaint.strokeWidth = 2.5f * u
+                canvas.drawRoundRect(rect, 37f * u, 37f * u, strokePaint)
+                drawCrownIcon(canvas, rect.left + 52f * u, rect.centerY() - 15f * u, 42f * u, 30f * u, 0xFFFFE27A.toInt())
+                textPaint.typeface = mediumFace
+                textPaint.textAlign = Paint.Align.LEFT
+                textPaint.textSize = 28f * u
+                textPaint.color = 0xFFE6D9FF.toInt()
+                canvas.drawText("Recorde", rect.left + 90f * u, rect.centerY() + 10f * u, textPaint)
+                textPaint.textAlign = Paint.Align.RIGHT
+                textPaint.typeface = blackFace
+                textPaint.textSize = 36f * u
+                textPaint.color = 0xFFFFE27A.toInt()
+                canvas.drawText(high.toString(), rect.right - 34f * u, rect.centerY() + 13f * u, textPaint)
+                textPaint.textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(btnText, width / 2f, reviveButtonBounds.centerY() + 10f * u, textPaint)
+        }
+
+        // ---- botão principal: jogar novamente
+        val playTop = cardTop + cardH + 60f * u
+        playAgainButtonBounds.set(cx - 300f * u, playTop, cx + 300f * u, playTop + 128f * u)
+        entrance(canvas, e, 0.32f, cx, playAgainButtonBounds.centerY(), u) {
+            val r = playAgainButtonBounds
+            val pulse = 1f + 0.018f * sin(t * 3.4f)
+            canvas.save()
+            canvas.scale(pulse, pulse, r.centerX(), r.centerY())
+            softShadow(canvas, r, 64f * u, u, 0x33FF2FA8)
+            strokePaint.color = 0x55FF7BD8
+            strokePaint.strokeWidth = 14f * u
+            canvas.drawRoundRect(r, 64f * u, 64f * u, strokePaint)
+            fillPaint.shader = goPlayFill
+            canvas.drawRoundRect(r, 64f * u, 64f * u, fillPaint)
+            fillPaint.shader = null
+            // brilho superior (vidro)
+            rect.set(r.left + 24f * u, r.top + 8f * u, r.right - 24f * u, r.centerY() - 4f * u)
+            fillPaint.color = 0x30FFFFFF
+            canvas.drawRoundRect(rect, 40f * u, 40f * u, fillPaint)
+            strokePaint.color = 0x99FFFFFF.toInt()
+            strokePaint.strokeWidth = 3f * u
+            canvas.drawRoundRect(r, 64f * u, 64f * u, strokePaint)
+            // ícone de "jogar" num círculo
+            val ix = r.left + 76f * u
+            fillPaint.color = Color.WHITE
+            canvas.drawCircle(ix, r.centerY(), 36f * u, fillPaint)
+            path.reset()
+            path.moveTo(ix - 11f * u, r.centerY() - 17f * u)
+            path.lineTo(ix + 18f * u, r.centerY())
+            path.lineTo(ix - 11f * u, r.centerY() + 17f * u)
+            path.close()
+            fillPaint.color = 0xFFB23BF0.toInt()
+            canvas.drawPath(path, fillPaint)
+            textPaint.typeface = blackFace
+            textPaint.textSize = 42f * u
+            textPaint.color = 0x55400060
+            canvas.drawText("JOGAR NOVAMENTE", r.centerX() + 38f * u, r.centerY() + 18f * u, textPaint)
+            textPaint.color = Color.WHITE
+            canvas.drawText("JOGAR NOVAMENTE", r.centerX() + 38f * u, r.centerY() + 15f * u, textPaint)
+            canvas.restore()
+        }
+
+        // ---- botão secundário: reviver com anúncio (uma vez por partida)
+        var nextTop = playAgainButtonBounds.bottom + 30f * u
+        if (!hasRevived) {
+            reviveButtonBounds.set(cx - 300f * u, nextTop, cx + 300f * u, nextTop + 100f * u)
+            nextTop = reviveButtonBounds.bottom + 26f * u
+            entrance(canvas, e, 0.42f, cx, reviveButtonBounds.centerY(), u) {
+                val r = reviveButtonBounds
+                softShadow(canvas, r, 50f * u, u)
+                fillPaint.color = if (adLoaded) 0x8C0B3A5C.toInt() else 0x66222244
+                canvas.drawRoundRect(r, 50f * u, 50f * u, fillPaint)
+                strokePaint.color = if (adLoaded) 0xFF5FF2FF.toInt() else 0x6688AACC
+                strokePaint.strokeWidth = 3.5f * u
+                canvas.drawRoundRect(r, 50f * u, 50f * u, strokePaint)
+                textPaint.typeface = boldFace
+                textPaint.textSize = 30f * u
+                textPaint.color = if (adLoaded) Color.WHITE else 0xFFB9C3DD.toInt()
+                val label = when {
+                    adLoaded -> "🎬  REVIVER ASSISTINDO ANÚNCIO"
+                    adLoading -> "⏳  CARREGANDO ANÚNCIO..."
+                    else -> "🔄  CARREGAR ANÚNCIO PARA REVIVER"
+                }
+                canvas.drawText(label, r.centerX(), r.centerY() + 11f * u, textPaint)
+            }
         } else {
             reviveButtonBounds.setEmpty()
         }
 
-        // Botão Voltar ao Menu
-        val restW = 640f * u
-        val restH = 88f * u
-        val restTop = if (!hasRevived) rect.top + 480f * u else rect.top + 390f * u
-        gameOverRestartButtonBounds.set(width / 2f - restW / 2f, restTop, width / 2f + restW / 2f, restTop + restH)
-
-        fillPaint.color = 0x33FFFFFF
-        canvas.drawRoundRect(gameOverRestartButtonBounds, restH / 2f, restH / 2f, fillPaint)
-        strokePaint.shader = null
-        strokePaint.color = 0x55FFFFFF
-        strokePaint.strokeWidth = 3f * u
-        canvas.drawRoundRect(gameOverRestartButtonBounds, restH / 2f, restH / 2f, strokePaint)
-
-        textPaint.typeface = boldFace
+        // ---- botão terciário: menu
+        gameOverMenuButtonBounds.set(cx - 200f * u, nextTop, cx + 200f * u, nextTop + 92f * u)
+        entrance(canvas, e, 0.52f, cx, gameOverMenuButtonBounds.centerY(), u) {
+            val r = gameOverMenuButtonBounds
+            fillPaint.color = 0x40FFFFFF
+            canvas.drawRoundRect(r, 46f * u, 46f * u, fillPaint)
+            strokePaint.color = 0x80FFFFFF.toInt()
+            strokePaint.strokeWidth = 2.5f * u
+            canvas.drawRoundRect(r, 46f * u, 46f * u, strokePaint)
+            // casinha
+            val hx = r.left + 92f * u
+            val hy = r.centerY()
+            path.reset()
+            path.moveTo(hx - 20f * u, hy - 2f * u); path.lineTo(hx, hy - 20f * u); path.lineTo(hx + 20f * u, hy - 2f * u)
+            path.lineTo(hx + 14f * u, hy - 2f * u); path.lineTo(hx + 14f * u, hy + 18f * u)
+            path.lineTo(hx - 14f * u, hy + 18f * u); path.lineTo(hx - 14f * u, hy - 2f * u); path.close()
+            fillPaint.color = Color.WHITE
+            canvas.drawPath(path, fillPaint)
+            textPaint.typeface = boldFace
+            textPaint.textSize = 34f * u
+            textPaint.color = Color.WHITE
+            canvas.drawText("MENU", r.centerX() + 22f * u, r.centerY() + 12f * u, textPaint)
+        }
         textPaint.color = Color.WHITE
-        textPaint.textSize = 28f * u
-        canvas.drawText("VOLTAR AO MENU", width / 2f, gameOverRestartButtonBounds.centerY() + 10f * u, textPaint)
     }
 
     fun drawNewRecord(canvas: Canvas, width: Float, height: Float, score: Int) {
@@ -743,7 +1076,7 @@ class UIRenderer(private val storeManager: StoreManager) {
         textPaint.textAlign = Paint.Align.CENTER
     }
 
-    fun drawSettings(canvas: Canvas, width: Float, height: Float, currentVolume: Float) {
+    fun drawSettings(canvas: Canvas, width: Float, height: Float, currentVolume: Float, sfxVolume: Float, sfxEnabled: Boolean) {
         val u = width / 941f
         fillPaint.color = 0xB0090320.toInt()
         drawFullScreen(canvas, width, height, fillPaint)
@@ -761,34 +1094,61 @@ class UIRenderer(private val storeManager: StoreManager) {
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = blackFace
         textPaint.textSize = 48f * u
+        textPaint.color = Color.WHITE
         canvas.drawText("CONFIGURAÇÕES", width / 2f, 115f * u, textPaint)
 
+        // música
         rect.set(60f * u, 240f * u, width - 60f * u, 480f * u)
         drawGlass(canvas, rect, 36f * u, 0xB3180A44.toInt(), 0x55FFFFFF)
-
         textPaint.typeface = boldFace
-        textPaint.color = Color.WHITE
         textPaint.textSize = 36f * u
-        canvas.drawText("Volume da Música", width / 2f, rect.top + 70f * u, textPaint)
-
+        canvas.drawText("🎵  Volume da Música", width / 2f, rect.top + 70f * u, textPaint)
         volumeSliderBounds.set(rect.left + 60f * u, rect.top + 130f * u, rect.right - 60f * u, rect.top + 170f * u)
-        fillPaint.color = 0x44FFFFFF
-        canvas.drawRoundRect(volumeSliderBounds, volumeSliderBounds.height() / 2f, volumeSliderBounds.height() / 2f, fillPaint)
-
-        val fillW = volumeSliderBounds.width() * currentVolume.coerceIn(0f, 1f)
-        rect2.set(volumeSliderBounds.left, volumeSliderBounds.top, volumeSliderBounds.left + fillW, volumeSliderBounds.bottom)
-        fillPaint.color = 0xFF9BFFC9.toInt()
-        canvas.drawRoundRect(rect2, volumeSliderBounds.height() / 2f, volumeSliderBounds.height() / 2f, fillPaint)
-
-        val thumbX = volumeSliderBounds.left + fillW
-        fillPaint.color = Color.WHITE
-        canvas.drawCircle(thumbX, volumeSliderBounds.centerY(), 24f * u, fillPaint)
-
+        drawSlider(canvas, volumeSliderBounds, currentVolume, 0xFF9BFFC9.toInt(), u)
         textPaint.typeface = boldFace
         textPaint.color = 0xFFE0D2FF.toInt()
         textPaint.textSize = 32f * u
-        val percent = (currentVolume * 100f).toInt()
-        canvas.drawText("$percent%", width / 2f, rect.top + 210f * u, textPaint)
+        canvas.drawText("${(currentVolume * 100f).toInt()}%", width / 2f, rect.top + 215f * u, textPaint)
+
+        // efeitos sonoros (blocos, mago, magias)
+        rect.set(60f * u, 520f * u, width - 60f * u, 760f * u)
+        drawGlass(canvas, rect, 36f * u, 0xB3180A44.toInt(), 0x55FFFFFF)
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.typeface = boldFace
+        textPaint.color = Color.WHITE
+        textPaint.textSize = 36f * u
+        canvas.drawText("✨  Efeitos Sonoros", rect.left + 50f * u, rect.top + 70f * u, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        // interruptor liga/desliga
+        sfxToggleBounds.set(rect.right - 170f * u, rect.top + 30f * u, rect.right - 50f * u, rect.top + 92f * u)
+        val tr = sfxToggleBounds.height() / 2f
+        fillPaint.shader = null
+        fillPaint.color = if (sfxEnabled) 0xFF9BFFC9.toInt() else 0x55FFFFFF
+        canvas.drawRoundRect(sfxToggleBounds, tr, tr, fillPaint)
+        fillPaint.color = Color.WHITE
+        val knobX = if (sfxEnabled) sfxToggleBounds.right - tr else sfxToggleBounds.left + tr
+        canvas.drawCircle(knobX, sfxToggleBounds.centerY(), tr - 6f * u, fillPaint)
+
+        sfxSliderBounds.set(rect.left + 60f * u, rect.top + 130f * u, rect.right - 60f * u, rect.top + 170f * u)
+        drawSlider(canvas, sfxSliderBounds, if (sfxEnabled) sfxVolume else 0f, if (sfxEnabled) 0xFFFFB6F0.toInt() else 0x66FFFFFF, u)
+        textPaint.typeface = boldFace
+        textPaint.color = 0xFFE0D2FF.toInt()
+        textPaint.textSize = 32f * u
+        canvas.drawText(if (sfxEnabled) "${(sfxVolume * 100f).toInt()}%" else "Desligado", width / 2f, rect.top + 215f * u, textPaint)
+        textPaint.color = Color.WHITE
+    }
+
+    private fun drawSlider(canvas: Canvas, b: RectF, value: Float, color: Int, u: Float) {
+        val r = b.height() / 2f
+        fillPaint.shader = null
+        fillPaint.color = 0x44FFFFFF
+        canvas.drawRoundRect(b, r, r, fillPaint)
+        val fillW = b.width() * value.coerceIn(0f, 1f)
+        rect2.set(b.left, b.top, b.left + fillW, b.bottom)
+        fillPaint.color = color
+        canvas.drawRoundRect(rect2, r, r, fillPaint)
+        fillPaint.color = Color.WHITE
+        canvas.drawCircle(b.left + fillW, b.centerY(), 24f * u, fillPaint)
     }
 
     fun drawWizardSkinMenu(canvas: Canvas, width: Float, height: Float, selectedColor: String) {

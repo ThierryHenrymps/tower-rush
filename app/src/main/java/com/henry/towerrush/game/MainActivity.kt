@@ -42,6 +42,15 @@ class MainActivity : Activity() {
         gameView = GameView(this)
         setContentView(gameView)
         hideSystemUI()
+        // TEMP-DEBUG-BEGIN
+        if (com.henry.towerrush.BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: android.content.Context?, i: android.content.Intent?) {
+                    gameView.debugCmd = i?.getStringExtra("cmd")
+                }
+            }, android.content.IntentFilter("com.henry.towerrush.DBG"), android.content.Context.RECEIVER_EXPORTED)
+        }
+        // TEMP-DEBUG-END
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

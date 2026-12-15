@@ -10,6 +10,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.powerups.PowerUpType
 import kotlin.math.PI
 import kotlin.math.abs
@@ -37,11 +38,14 @@ class Wizard {
     enum class Phase { HIDDEN, MASCOT, PRESENTING, CASTING, RETURNING }
 
     enum class Action {
-        FLOAT, DRIFT, LIE_DOWN, SIT, LOOK_AT_PLAYER, STAFF_FIDDLE, MINI_MAGIC, LAUGH, ARM_WAVE,
+        FLOAT, DRIFT, LIE_DOWN, SIT, LOOK_AT_PLAYER, LOOK_AROUND, STAFF_FIDDLE, MINI_MAGIC, LAUGH, ARM_WAVE,
         CELEBRATE, SURPRISED, SAD
     }
 
     var skinColor: String = "red" // "red", "blue", "purple"
+
+    /** Recebe os eventos sonoros do personagem (o GameView decide se/como tocar). */
+    var soundListener: ((WizardSfx) -> Unit)? = null
     var currentCards: List<PowerUpType> = emptyList()
         private set
     var phase: Phase = Phase.HIDDEN
@@ -79,6 +83,13 @@ class Wizard {
     private var roomLeft = 0f
     private var roomRight = 0f
 
+    // patrulha lateral (mascote): destino atual, pausa ao chegar e ritmo variado por trecho
+    private var patrolTarget = 0f
+    private var patrolPause = 1f
+    private var patrolSpeed = 1f
+    private var patrolInit = false
+    private var spellSoundDone = false
+
     private var lookTargetX = 0f
     private var lookTargetY = 0f
     private var hasLookTarget = false
@@ -89,7 +100,6 @@ class Wizard {
     private var actionT = 0f
     private var actionDuration = 4f
     private var lastAction = Action.FLOAT
-    private var driftDir = 1f
 
     private var blinkTimer = 2.5f
     private var blinkT = -1f
@@ -320,6 +330,7 @@ class Wizard {
         onSpellComplete = onComplete
         castT = 0f
         orbLaunched = false
+        spellSoundDone = false
         trailCount = 0
         phase = Phase.CASTING
         t = 0f
@@ -345,13 +356,37 @@ class Wizard {
     }
 
 
+    // TEMP-DEBUG-BEGIN
+    fun debugForce(a: Action) { if (phase == Phase.MASCOT) { pickAction(a, 30f); actionSound(a, false) } }
+    // TEMP-DEBUG-END
+
     /** Compatibilidade: equivalente a [onNewGame]. */
     fun reset() = onNewGame()
 
     private inline fun react(a: Action, duration: Float, extra: () -> Unit) {
         if (phase != Phase.MASCOT && phase != Phase.RETURNING) return
         pickAction(a, duration)
+        actionSound(a, spontaneous = false)
         extra()
+    }
+
+    private fun sfx(s: WizardSfx) {
+        soundListener?.invoke(s)
+    }
+
+    /** Som de cada ação; as espontâneas tocam só às vezes para não cansar. */
+    private fun actionSound(a: Action, spontaneous: Boolean) {
+        val s = when (a) {
+            Action.LIE_DOWN -> WizardSfx.YAWN
+            Action.SIT, Action.ARM_WAVE -> WizardSfx.POP
+            Action.MINI_MAGIC, Action.STAFF_FIDDLE -> WizardSfx.TWINKLE
+            Action.LAUGH -> WizardSfx.GIGGLE
+            Action.CELEBRATE -> WizardSfx.CHEER
+            Action.SURPRISED -> WizardSfx.SURPRISE
+            Action.SAD -> WizardSfx.SAD
+            else -> return
+        }
+        if (!spontaneous || Random.nextFloat() < 0.6f) sfx(s)
     }
 
     // ================================================================ atualização
@@ -371,7 +406,7 @@ class Wizard {
             Phase.PRESENTING -> {}
             Phase.CASTING -> updateCasting(dt)
             Phase.RETURNING -> {
-                val dist = hypot(x - homeX, y - homeY)
+                val dist = hypot(x - patrolTarget, y - homeY)
                 if (t > 0.5f && dist < 4f * scale && abs(vy) < 30f * scale) {
                     phase = Phase.MASCOT
                     t = 0f
@@ -402,9 +437,9 @@ class Wizard {
             Action.FLOAT
         } else {
             val options = arrayOf(
-                Action.DRIFT to 3f, Action.LIE_DOWN to 1.4f, Action.SIT to 1.8f, Action.LOOK_AT_PLAYER to 2f,
-                Action.STAFF_FIDDLE to 1.8f, Action.MINI_MAGIC to 1.8f, Action.LAUGH to 1.3f,
-                Action.ARM_WAVE to 1.4f, Action.FLOAT to 1.2f
+                Action.DRIFT to 2.6f, Action.LIE_DOWN to 1.4f, Action.SIT to 1.8f, Action.LOOK_AT_PLAYER to 1.6f,
+                Action.LOOK_AROUND to 1.6f, Action.STAFF_FIDDLE to 1.6f, Action.MINI_MAGIC to 1.7f, Action.LAUGH to 1.2f,
+                Action.ARM_WAVE to 1.2f, Action.CELEBRATE to 0.6f, Action.FLOAT to 1.2f
             ).filter { it.first != action && it.first != lastAction }
             val total = options.sumOf { it.second.toDouble() }.toFloat()
             var r = Random.nextFloat() * total
@@ -425,9 +460,12 @@ class Wizard {
             Action.MINI_MAGIC -> 2.8f + Random.nextFloat() * 1.4f
             Action.LAUGH -> 1.6f + Random.nextFloat() * 0.8f
             Action.ARM_WAVE -> 1.8f + Random.nextFloat() * 1f
+            Action.LOOK_AROUND -> 2.8f + Random.nextFloat() * 1.4f
+            Action.CELEBRATE -> 1.4f + Random.nextFloat() * 0.4f
             else -> 2f
         }
         pickAction(next, d)
+        actionSound(next, spontaneous = true)
     }
 
     private fun pickAction(a: Action, duration: Float) {
@@ -435,11 +473,14 @@ class Wizard {
         action = a
         actionT = 0f
         actionDuration = duration
-        if (a == Action.DRIFT) driftDir = if (Random.nextBoolean()) 1f else -1f
     }
 
     private fun updateCasting(dt: Float) {
         castT += dt
+        if (!spellSoundDone && castT >= REACT_END) {
+            spellSoundDone = true
+            sfx(WizardSfx.SPELL)
+        }
         if (!orbLaunched && castT >= LAUNCH_AT) {
             orbLaunched = true
             orbStartX = tipScreenX
@@ -471,9 +512,13 @@ class Wizard {
             val cb = onSpellComplete
             onSpellComplete = null
             currentCards = emptyList()
+            sfx(WizardSfx.GRANT)
             cb?.invoke()
         }
         if (castT >= RETURN_AT) {
+            // desce com a nuvem em linha reta até a faixa de patrulha (sem voltar a um canto fixo)
+            patrolTarget = x.coerceIn(homeX - roomLeft, homeX + roomRight)
+            patrolPause = 1.2f
             phase = Phase.RETURNING
             t = 0f
             pickAction(Action.FLOAT, 3f)
@@ -490,26 +535,27 @@ class Wizard {
                 ty += sin(clock * 1.6f) * 6f * scale
             }
             else -> {
-                tx = homeX; ty = homeY; ts = homeScale
+                val lo = homeX - roomLeft
+                val hi = homeX + roomRight
+                if (!patrolInit) { patrolInit = true; patrolTarget = x.coerceIn(lo, hi) }
+                patrolTarget = patrolTarget.coerceIn(lo, hi)
+                tx = if (phase == Phase.RETURNING) patrolTarget else x
+                ty = homeY; ts = homeScale
                 if (phase == Phase.MASCOT) {
-                    // passeio lateral contínuo e suave (n em -1..1) + deslocamento maior na ação DRIFT,
-                    // mapeado para o espaço livre de cada lado (nunca sai da tela)
-                    var n = sin(clock * 0.37f) * 0.28f + sin(clock * 0.81f + 1.3f) * 0.12f
-                    if (action == Action.DRIFT) {
-                        val p = (actionT / actionDuration).coerceIn(0f, 1f)
-                        n += sin(p * 2f * PI.toFloat()) * driftDir * 0.6f
-                        ty += -sin(p * PI.toFloat()) * 14f * homeScale
-                    }
-                    n = n.coerceIn(-1f, 1f)
-                    tx += if (n < 0f) n * roomLeft else n * roomRight
+                    updatePatrol(dt, lo, hi)
+                    // flutuação vertical (duas ondas defasadas) + sobe um pouco enquanto viaja
+                    val travel = (abs(vx) / (PATROL_SPEED * homeScale)).coerceIn(0f, 1f)
+                    ty += (sin(clock * 1.3f) * 7f + sin(clock * 0.53f + 0.7f) * 5f - travel * 12f) * homeScale
                 }
             }
         }
         val k = if (phase == Phase.RETURNING) 9f else 14f
         val c = 2f * kotlin.math.sqrt(k)
-        vx += ((tx - x) * k - vx * c) * dt
+        if (phase != Phase.MASCOT) {
+            vx += ((tx - x) * k - vx * c) * dt
+            x += vx * dt
+        }
         vy += ((ty - y) * k - vy * c) * dt
-        x += vx * dt
         y += vy * dt
         scale += (ts - scale) * (1f - exp(-4f * dt))
 
@@ -518,6 +564,54 @@ class Wizard {
         hatVel += ((hatTarget - hatSway) * 60f - hatVel * 9f) * dt
         hatSway += hatVel * dt
         cloudSquash = (vy / scale * 0.0007f).coerceIn(-0.12f, 0.12f)
+    }
+
+    /**
+     * Patrulha do mascote: escolhe destinos variados na faixa [lo, hi], acelera e desacelera
+     * suavemente (velocidade desejada limitada + aproximação exponencial), faz pausas e muda de
+     * direção perto dos limites. Algumas ações (sentar, magia...) desaceleram até parar.
+     */
+    private fun updatePatrol(dt: Float, lo: Float, hi: Float) {
+        val factor = when (action) {
+            Action.FLOAT, Action.LOOK_AROUND, Action.ARM_WAVE -> 1f
+            Action.DRIFT -> 1.35f
+            Action.LIE_DOWN -> 0.35f      // descansa enquanto a nuvem vaga devagar
+            Action.SIT -> 0.45f
+            Action.CELEBRATE, Action.SURPRISED, Action.SAD -> 0.2f
+            else -> 0f                    // para para fazer a ação (cajado, magia, risada...)
+        }
+        if (abs(patrolTarget - x) < 8f * homeScale) {
+            patrolPause -= dt
+            if (patrolPause <= 0f) choosePatrolTarget(lo, hi)
+        }
+        // fora da faixa (ex.: mudou de tela): realoca com mais pressa, ainda suave
+        val outside = x < lo - 6f * homeScale || x > hi + 6f * homeScale
+        val maxV = PATROL_SPEED * homeScale * (if (outside) 2.6f else patrolSpeed * factor)
+        val desired = ((patrolTarget - x) * 1.6f).coerceIn(-maxV, maxV)
+        vx += (desired - vx) * (1f - exp(-2.6f * dt))
+        x += vx * dt
+    }
+
+    private fun choosePatrolTarget(lo: Float, hi: Float) {
+        val range = hi - lo
+        if (range < 20f * homeScale) {
+            patrolTarget = (lo + hi) / 2f
+            patrolPause = 2f
+            return
+        }
+        var nt = if (Random.nextFloat() < 0.6f) {
+            // vai para o lado oposto (trecho longo)
+            if (x - lo > hi - x) lo + Random.nextFloat() * 0.35f * range else hi - Random.nextFloat() * 0.35f * range
+        } else {
+            lo + Random.nextFloat() * range
+        }
+        if (abs(nt - x) < 0.18f * range) {
+            nt = if (x < (lo + hi) / 2f) minOf(hi, x + 0.3f * range) else maxOf(lo, x - 0.3f * range)
+        }
+        patrolTarget = nt
+        patrolPause = 0.4f + Random.nextFloat() * 2.2f
+        patrolSpeed = 0.7f + Random.nextFloat() * 0.5f
+        if (abs(nt - x) > 0.35f * range && Random.nextFloat() < 0.5f) sfx(WizardSfx.MOVE)
     }
 
     private fun updateBlink(dt: Float) {
@@ -608,7 +702,7 @@ class Wizard {
         }
 
         // inclinação suave na direção do movimento (nunca giro completo)
-        o.tilt += (vx / scale * 0.006f).coerceIn(-9f, 9f) + o.lean
+        o.tilt += (vx / scale * 0.03f).coerceIn(-9f, 9f) + o.lean
 
         // piscar
         if (blinkT >= 0f && o.eyeHappy < 0.5f) {
@@ -626,7 +720,13 @@ class Wizard {
             Action.DRIFT -> {
                 lookAtTarget(o)
                 o.lookX = (o.lookX + vx / (scale * 120f)).coerceIn(-1f, 1f)
-                o.smile = 0.75f
+                o.smile = 0.8f; o.mouthOpen = 0.2f * env
+            }
+            Action.LOOK_AROUND -> {
+                // olha para um lado, depois para o outro (com a cabeça acompanhando)
+                val side = if (((actionT * 0.85f).toInt() % 2) == 0) -1f else 1f
+                o.lookX = side * env; o.lookY = -0.15f; o.headTilt = side * 6f * env
+                o.brow = 0.35f; o.mouthO = 0.45f * env; o.smile = 0.3f
             }
             Action.LIE_DOWN -> {
                 o.lie = env; o.eyeOpen = 1f - env; o.smile = 0.35f; o.zzz = env
@@ -1632,6 +1732,7 @@ class Wizard {
 
     private companion object {
         const val ARM_LEN = 60f
+        const val PATROL_SPEED = 210f   // unidades locais/s (× escala = px/s)
         const val BLINK_TIME = 0.15f
         const val REACT_END = 0.5f
         const val LAUNCH_AT = 1.1f
