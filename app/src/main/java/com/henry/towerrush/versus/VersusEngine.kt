@@ -1,6 +1,7 @@
 package com.henry.towerrush.versus
 
 import android.os.SystemClock
+import com.henry.towerrush.arena.Arena
 import com.henry.towerrush.data.GamePreferences
 import com.henry.towerrush.entities.Wizard
 import com.henry.towerrush.media.WizardSfx
@@ -33,6 +34,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
     private val brain = BotBrain()
 
     var difficulty = Difficulty.NORMAL
+    /** Cenário da partida (só visual). */
+    var arena = Arena.CLOUDS
     var phase = Phase.COUNTDOWN; private set
     var phaseT = 0f; private set
     var playerEvent: WizardEvent? = null; private set
@@ -58,7 +61,12 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
 
     fun setMetrics(m: WorldMetrics) { metrics = m }
 
-    fun skinFor(color: String): String = if (color == "purple") "red" else "purple"
+    /** Skin do rival: sempre diferente da do jogador (Brasa × Arteiro, Cobalto × Arteiro...). */
+    fun skinFor(color: String): String = when (color) {
+        "purple" -> "red"
+        "red" -> "blue"
+        else -> "purple"
+    }
 
     fun start(d: Difficulty) {
         val m = metrics ?: return
@@ -156,15 +164,18 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
                 if (me.perfectStreak >= 3) later(0.3f) { theirs.expressAngry(1.8f) }
             }
             Builder.Outcome.CUT -> if (me.lastCutRatio > 0.35f) {
-                // a torre quase caiu: o rival se assusta e, se for o caso, provoca
-                theirs.expressSurprise()
-                later(1.2f) { theirs.taunt(1.6f) }
+                // a torre quase caiu: o dono fica tenso, o rival se assusta e depois provoca
+                mine.expressWorried(2f)
+                later(0.4f) { theirs.expressSurprise() }
+                later(1.4f) { theirs.taunt(1.6f) }
             }
             Builder.Outcome.SAVED -> mine.celebrate()
             Builder.Outcome.MISS -> {
                 if (me.isOut) return
                 mine.expressAngry(2.2f)
                 later(0.35f) { theirs.taunt() }
+                // última chance: a torre está por um fio
+                if (me.hearts == 1) later(2.4f) { mine.expressWorried(2.6f) }
             }
             null -> {}
         }
@@ -246,7 +257,7 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
             rivalWz.expressSurprise()
             wz.castCurse(curse.title, curse.color, pts[0], pts[1]) {
                 if (phase == Phase.PLAYING) rival.applyCurse(curse)
-                rivalWz.expressSurprise()
+                rivalWz.expressHurt()
                 later(0.9f) { rivalWz.expressAngry() }
                 endEvent(me)
             }

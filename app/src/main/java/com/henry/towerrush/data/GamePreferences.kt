@@ -18,6 +18,7 @@ class GamePreferences(context: Context) {
         private const val KEY_SFX_VOLUME = "sfx_volume"
         private const val KEY_SFX_ENABLED = "sfx_enabled"
         private const val KEY_VERSUS_DIFFICULTY = "versus_difficulty"
+        private const val KEY_VERSUS_ARENA = "versus_arena"
     }
 
     var highScore: Int
@@ -55,6 +56,11 @@ class GamePreferences(context: Context) {
     var versusDifficulty: String
         get() = prefs.getString(KEY_VERSUS_DIFFICULTY, "NORMAL") ?: "NORMAL"
         set(value) = prefs.edit().putString(KEY_VERSUS_DIFFICULTY, value).apply()
+
+    /** Última arena escolhida no modo 1v1 (id de [com.henry.towerrush.arena.Arena]). */
+    var versusArena: String
+        get() = prefs.getString(KEY_VERSUS_ARENA, "clouds") ?: "clouds"
+        set(value) = prefs.edit().putString(KEY_VERSUS_ARENA, value).apply()
 
     var wizardColor: String
         get() = prefs.getString(KEY_WIZARD_COLOR, "red") ?: "red"

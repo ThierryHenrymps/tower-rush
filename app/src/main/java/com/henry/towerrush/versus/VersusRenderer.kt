@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
+import com.henry.towerrush.arena.ArenaRenderer
 import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.ui.ColorUtils
 import kotlin.math.PI
@@ -22,7 +23,7 @@ import kotlin.math.sin
  * Desenho do modo 1v1 (tudo em coordenadas de tela). Identidade própria — azul/roxo do
  * jogador × magenta/coral do rival, vidro, auras e partículas — no mesmo estilo do Tower Rush.
  */
-class VersusRenderer {
+class VersusRenderer(private val arenas: ArenaRenderer) {
     private val black: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
     private val bold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
     private val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -55,15 +56,19 @@ class VersusRenderer {
         val l = e.layout
         val w = l.width
         val h = l.height
-        val time = now / 1000f
+        // tempo relativo (volta a cada hora) para manter a precisão das animações
+        val time = (now % 3_600_000L) / 1000f
         cardsVisible = false
         resultButtonsActive = false
 
-        drawBackground(canvas, l, time)
+        // cenário da arena escolhida (só ambientação) + contraste extra atrás das torres
+        arenas.drawBackground(canvas, e.arena, w, h, time)
+        arenas.drawTowerScrim(canvas, e.arena, w, h, l.hudBottom)
         drawSideTints(canvas, l, time)
-        e.metrics?.let { m -> platform(canvas, l, m, 0, 0xFF39C6FF.toInt(), time); platform(canvas, l, m, 1, 0xFFFF4F9A.toInt(), time) }
+        e.metrics?.let { m -> platform(canvas, e, m, 0, 0xFF39C6FF.toInt(), time); platform(canvas, e, m, 1, 0xFFFF4F9A.toInt(), time) }
         drawSide(canvas, e, e.player, 0, time)
         drawSide(canvas, e, e.bot, 1, time)
+        arenas.drawForeground(canvas, e.arena, w, h, time)
         drawDivider(canvas, l, time)
 
         drawHud(canvas, e, now, time)
@@ -82,78 +87,20 @@ class VersusRenderer {
         }
     }
 
-    private var bgShader: Shader? = null
-    private var bgH = 0f
     private val bxy = FloatArray(3)
 
-    /** Fundo próprio do duelo: noite mágica azul/roxa com auroras ciano (jogador) e magenta (rival). */
-    private fun drawBackground(canvas: Canvas, l: VersusLayout, time: Float) {
-        val w = l.width
-        val h = l.height
-        if (bgShader == null || bgH != h) {
-            bgH = h
-            bgShader = LinearGradient(0f, 0f, 0f, h,
-                intArrayOf(0xFF0E0A33.toInt(), 0xFF22145E.toInt(), 0xFF46207F.toInt(), 0xFF7A2A86.toInt()),
-                floatArrayOf(0f, 0.35f, 0.72f, 1f), Shader.TileMode.CLAMP)
-        }
-        fill.shader = bgShader
-        canvas.drawRect(0f, 0f, w, h, fill)
-        val p = 0.85f + 0.15f * sin(time * 0.7f)
-        fill.shader = RadialGradient(w * 0.12f, h * 0.42f, w * 0.75f, intArrayOf(ColorUtils.withAlpha(0xFF26C6FF.toInt(), (70 * p).toInt()), 0x0026C6FF), null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, fill)
-        fill.shader = RadialGradient(w * 0.88f, h * 0.5f, w * 0.75f, intArrayOf(ColorUtils.withAlpha(0xFFFF3D9A.toInt(), (70 * (1.7f - p)).toInt()), 0x00FF3D9A), null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, fill)
-        fill.shader = null
-        // estrelas
-        for (i in 0 until 40) {
-            val sx = ((i * 0.6180339f) % 1f) * w
-            val sy = ((i * 0.3819f + (i % 7) * 0.091f) % 1f) * h * 0.85f
-            val tw = 0.5f + 0.5f * sin(time * (1.3f + i % 5 * 0.4f) + i)
-            fill.color = ColorUtils.withAlpha(Color.WHITE, (40 + 150 * tw).toInt())
-            canvas.drawCircle(sx, sy, (1.2f + (i % 3)) * l.u, fill)
-        }
-    }
-
-    /** Plataforma flutuante sob cada torre (com aura da cor do participante). */
-    private fun platform(canvas: Canvas, l: VersusLayout, m: WorldMetrics, side: Int, color: Int, time: Float) {
-        l.baseScreen(side, m, bxy)
-        val cx = bxy[0]
-        val cy = bxy[1] + sin(time * 1.2f + side) * 3f * l.u
-        val rw = bxy[2] * 0.62f
-        val rh = rw * 0.36f
-        fill.shader = RadialGradient(cx, cy, rw * 1.3f, intArrayOf(ColorUtils.withAlpha(color, 110), ColorUtils.withAlpha(color, 0)), null, Shader.TileMode.CLAMP)
-        canvas.drawCircle(cx, cy, rw * 1.3f, fill)
-        // rocha
-        path.reset()
-        path.moveTo(cx - rw, cy)
-        path.quadTo(cx - rw * 0.5f, cy + rh * 2.6f, cx, cy + rh * 3.2f)
-        path.quadTo(cx + rw * 0.5f, cy + rh * 2.6f, cx + rw, cy)
-        path.close()
-        fill.shader = LinearGradient(0f, cy, 0f, cy + rh * 3.2f, 0xFF3A2470.toInt(), 0xFF140A33.toInt(), Shader.TileMode.CLAMP)
-        canvas.drawPath(path, fill)
-        // topo
-        r2.set(cx - rw, cy - rh, cx + rw, cy + rh)
-        fill.shader = LinearGradient(0f, cy - rh, 0f, cy + rh, 0xFF7C5BD6.toInt(), 0xFF3E2A8A.toInt(), Shader.TileMode.CLAMP)
-        canvas.drawOval(r2, fill)
-        fill.shader = null
-        stroke.color = ColorUtils.withAlpha(color, 200); stroke.strokeWidth = 3f * l.u
-        canvas.drawOval(r2, stroke)
-        // runas girando
-        for (i in 0 until 6) {
-            val a = time * 0.8f + i * (PI.toFloat() / 3f)
-            val px = cx + kotlin.math.cos(a) * rw * 0.8f
-            val py = cy + sin(a) * rh * 0.8f
-            fill.color = ColorUtils.withAlpha(color, (120 + 100 * sin(time * 3f + i)).toInt().coerceIn(0, 255))
-            canvas.drawCircle(px, py, 3.5f * l.u, fill)
-        }
+    /** Plataforma flutuante temática sob cada torre (com aura da cor do participante). */
+    private fun platform(canvas: Canvas, e: VersusEngine, m: WorldMetrics, side: Int, color: Int, time: Float) {
+        e.layout.baseScreen(side, m, bxy)
+        arenas.drawPlatform(canvas, e.arena, bxy[0], bxy[1], bxy[2] * 0.62f, color, time, side)
     }
 
     /** Leve identidade de cor em cada metade (azul do jogador × magenta do rival). */
     private fun drawSideTints(canvas: Canvas, l: VersusLayout, time: Float) {
         val h = l.height
-        fill.shader = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x3326C6FF, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x2226C6FF, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, l.areaTop, l.width / 2f, h, fill)
-        fill.shader = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x33FF3D9A, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x22FF3D9A, Shader.TileMode.CLAMP)
         canvas.drawRect(l.width / 2f, l.areaTop, l.width, h, fill)
         fill.shader = null
     }
@@ -808,8 +755,8 @@ class VersusRenderer {
         fill.shader = null
         stroke.color = 0xDDFFFFFF.toInt(); stroke.strokeWidth = 3f * u
         canvas.drawRoundRect(startBounds, 60f * u, 60f * u, stroke)
-        text.typeface = black; text.textSize = 44f * u; text.color = Color.WHITE
-        canvas.drawText("⚔ BATALHAR!", cx, startBounds.centerY() + 16f * u, text)
+        text.typeface = black; text.textSize = 40f * u; text.color = Color.WHITE
+        canvas.drawText("ESCOLHER ARENA ➜", cx, startBounds.centerY() + 15f * u, text)
         canvas.restore()
 
         text.typeface = medium; text.textSize = 22f * u; text.color = 0xFFCDBBFF.toInt()

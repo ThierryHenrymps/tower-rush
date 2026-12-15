@@ -10,11 +10,15 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowInsets
 import com.henry.towerrush.ads.AdMobManager
+import com.henry.towerrush.arena.Arena
+import com.henry.towerrush.arena.ArenaRenderer
 import com.henry.towerrush.data.BotRankingManager
 import com.henry.towerrush.data.GamePreferences
 import com.henry.towerrush.entities.Block
 import com.henry.towerrush.entities.IsoProjection
 import com.henry.towerrush.entities.Tower
+import com.henry.towerrush.entities.Wizard
+import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.media.SoundManager
 import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.media.aquatic.icon.MenuWaterTower
@@ -24,6 +28,8 @@ import com.henry.towerrush.ui.EffectsRenderer
 import com.henry.towerrush.ui.GameState
 import com.henry.towerrush.ui.ScreenLayout
 import com.henry.towerrush.ui.UIRenderer
+import com.henry.towerrush.ui.WizardSkinScreen
+import com.henry.towerrush.versus.ArenaSelectRenderer
 import com.henry.towerrush.versus.Builder
 import com.henry.towerrush.versus.Difficulty
 import com.henry.towerrush.versus.VersusEngine
@@ -51,7 +57,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val layout = ScreenLayout()
     // Modo 1v1 (Duelo de Magos): motor e desenho próprios, independentes do modo clássico.
     private val versus = VersusEngine(prefs, storeManager)
-    private val versusRenderer = VersusRenderer()
+    private val arenaRenderer = ArenaRenderer()
+    private val versusRenderer = VersusRenderer(arenaRenderer)
+    private val arenaSelect = ArenaSelectRenderer(arenaRenderer)
+    private val skinScreen = WizardSkinScreen()
+    private var versusArena = Arena.of(prefs.versusArena)
     private var versusDifficulty = runCatching { Difficulty.valueOf(prefs.versusDifficulty) }.getOrDefault(Difficulty.NORMAL)
     private val topFace = FloatArray(8)
     /** Base da nuvem do mago na partida (px de tela) — a câmera mantém os blocos abaixo dela. */
@@ -86,12 +96,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         soundManager.sfxVolume = prefs.sfxVolume
         soundManager.sfxEnabled = prefs.sfxEnabled
         // Sons do mago só tocam nas telas em que ele aparece (respeitando volume/ativação dos efeitos)
-        engine.wizard.soundListener = { sfx -> if (wizardAudible()) { soundManager.playWizard(sfx) } }
-        val versusSfx: (WizardSfx) -> Unit = { sfx ->
-            if (isRunning && (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP)) soundManager.playWizard(sfx)
-        }
-        versus.playerWizard.soundListener = versusSfx
-        versus.botWizard.soundListener = versusSfx
+        engine.wizard.soundListener = { w, sfx -> if (wizardAudible()) soundManager.playWizard(sfx, pan(w)) }
+        engine.wizard.voiceListener = { w, v -> if (wizardAudible()) soundManager.playVoice(w.skinColor, v, 0, pan(w)) }
+        // 1v1: cada mago tem canal próprio (controle de repetição independente) e a voz sai do seu lado
+        versus.playerWizard.soundListener = { w, sfx -> if (versusAudible()) soundManager.playWizard(sfx, pan(w)) }
+        versus.botWizard.soundListener = { w, sfx -> if (versusAudible()) soundManager.playWizard(sfx, pan(w), 0.8f) }
+        versus.playerWizard.voiceListener = { w, v -> if (versusAudible()) soundManager.playVoice(w.skinColor, v, 0, pan(w)) }
+        versus.botWizard.voiceListener = { w, v -> if (versusAudible()) soundManager.playVoice(w.skinColor, v, 1, pan(w), 0.85f) }
         versus.onMagicEvent = { soundManager.playMagicEvent() }
         versus.onPlaced = { b, outcome ->
             if (outcome != Builder.Outcome.MISS) {
@@ -106,6 +117,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             insets
         }
     }
+
+    private fun versusAudible(): Boolean = isRunning &&
+        (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP)
+
+    /** Panorâmica da voz conforme a posição do mago na tela (-1 esquerda .. 1 direita). */
+    private fun pan(w: Wizard): Float = if (width > 0) (w.x / width) * 2f - 1f else 0f
 
     private fun wizardAudible(): Boolean = isRunning && when (engine.state) {
         GameState.START, GameState.PLAYING, GameState.WIZARD_SELECTION, GameState.WIZARD_SKIN,
@@ -213,15 +230,28 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun update() {
         engine.wizard.skinColor = prefs.wizardColor
         engine.update()
-        if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP) {
+        if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP) {
             syncVersusLayout()
-            if (engine.state == GameState.VERSUS) {
-                versus.update(1f / 60f)
-            } else {
-                val ws = layout.worldScale
-                val feet = versusRenderer.setupPanelTop(versus.layout) - 10f * layout.u
-                versus.updatePreview(width * 0.27f, width * 0.73f, feet, ws * 0.55f)
+            when (engine.state) {
+                GameState.VERSUS -> versus.update(1f / 60f)
+                GameState.VERSUS_MAP -> {
+                    // os dois magos sobre as plataformas da prévia da arena
+                    arenaSelect.layout(versus.layout)
+                    val s = min(min(layout.worldScale * 0.5f, arenaSelect.previewPlatformW / 330f),
+                        (arenaSelect.previewY - arenaSelect.previewTop) / 500f).coerceAtLeast(0.1f)
+                    val feet = arenaSelect.previewY - 62f * s
+                    versus.updatePreview(arenaSelect.previewLeftX, arenaSelect.previewRightX, feet, s)
+                }
+                else -> {
+                    val ws = layout.worldScale
+                    val feet = versusRenderer.setupPanelTop(versus.layout) - 10f * layout.u
+                    versus.updatePreview(width * 0.27f, width * 0.73f, feet, ws * 0.55f)
+                }
             }
+        }
+        if (engine.state == GameState.WIZARD_SKIN) {
+            skinScreen.layout(width.toFloat(), height.toFloat(), layout.contentLeft, layout.contentTop, layout.contentWidth, layout.contentHeight)
+            skinScreen.update()
         }
         frameTime = SystemClock.uptimeMillis() - startTimeMs
 
@@ -276,7 +306,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         engine.wizard.update()
 
         // transição suave entre o mundo roxo do menu e o degradê da partida
-        val blendTarget = if (engine.state == GameState.START || engine.state == GameState.STORE || engine.state == GameState.BOT_RANKING || engine.state == GameState.SETTINGS || engine.state == GameState.WIZARD_SKIN || engine.state == GameState.NEW_RECORD || engine.state == GameState.VERSUS_SETUP) 0f else 1f
+        val blendTarget = if (engine.state == GameState.START || engine.state == GameState.STORE || engine.state == GameState.BOT_RANKING || engine.state == GameState.SETTINGS || engine.state == GameState.WIZARD_SKIN || engine.state == GameState.NEW_RECORD || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP) 0f else 1f
         gameBlend += (blendTarget - gameBlend) * 0.07f
         if (abs(blendTarget - gameBlend) < 0.002f) gameBlend = blendTarget
 
@@ -310,8 +340,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val h = height.toFloat()
         val ws = layout.worldScale
         val u = layout.u
+        val onSkinScreen = engine.state == GameState.WIZARD_SKIN
+        wz.showcase = onSkinScreen
+        wz.auraBoost += ((if (onSkinScreen) 1f else 0f) - wz.auraBoost) * 0.08f
         when (engine.state) {
-            GameState.START, GameState.STORE, GameState.BOT_RANKING, GameState.SETTINGS, GameState.WIZARD_SKIN -> {
+            GameState.WIZARD_SKIN -> {
+                // vitrine: grande, centralizado, sem passear
+                wz.setHome(skinScreen.wizardX, skinScreen.wizardFeet, skinScreen.wizardScale, 0f, 0f)
+                wz.clearLookTarget()
+            }
+            GameState.START, GameState.STORE, GameState.BOT_RANKING, GameState.SETTINGS -> {
                 val s = ws * 0.85f
                 val cx = min(w * 0.80f, w - layout.safeRight - 150f * s)
                 wz.setHome(cx, h * 0.58f, s, 70f * s, max(0f, w - layout.safeRight - 140f * s - cx))
@@ -383,7 +421,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val wizard = engine.wizard
 
         // o duelo tem fundo próprio (desenhado pelo VersusRenderer)
-        if (engine.state != GameState.VERSUS) backgroundRenderer.draw(canvas, w, h, frameTime, cameraY, gameBlend)
+        // o duelo, a escolha de arena e a vitrine de magos têm fundos próprios
+        if (engine.state != GameState.VERSUS && engine.state != GameState.VERSUS_MAP && engine.state != GameState.WIZARD_SKIN) {
+            backgroundRenderer.draw(canvas, w, h, frameTime, cameraY, gameBlend)
+        }
 
         when (engine.state) {
             GameState.START -> {
@@ -394,7 +435,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 wizard.draw(canvas)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                ui(canvas) { cw, ch -> uiRenderer.drawStartScreen(canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime) }
+                ui(canvas) { cw, ch -> uiRenderer.drawStartScreen(canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime, WizardSkin.of(prefs.wizardColor)) }
             }
             GameState.STORE -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -425,14 +466,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 ui(canvas) { cw, ch -> uiRenderer.drawSettings(canvas, cw, ch, prefs.musicVolume, prefs.sfxVolume, prefs.sfxEnabled) }
             }
             GameState.WIZARD_SKIN -> {
-                if (storeManager.getCurrentTheme().id == "aquatic") {
-                    menuWaterTower.draw(canvas, w, h, frameTime)
-                } else {
-                    drawShowcase(canvas, w, h)
-                }
+                val t = frameTime / 1000f
+                val skin = WizardSkin.of(prefs.wizardColor)
+                skinScreen.drawBackdrop(canvas, skin, t)
                 wizard.draw(canvas)
-                backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                ui(canvas) { cw, ch -> uiRenderer.drawWizardSkinMenu(canvas, cw, ch, prefs.wizardColor) }
+                skinScreen.drawForeground(canvas, skin, t)
+            }
+            GameState.VERSUS_MAP -> {
+                val t = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
+                arenaSelect.drawBack(canvas, versus.layout, versusArena, t)
+                versus.playerWizard.draw(canvas)
+                versus.botWizard.draw(canvas)
+                arenaSelect.drawFront(canvas, versus.layout, versusArena, t)
             }
             GameState.VERSUS_SETUP -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -558,6 +603,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     fun handleBackPress(): Boolean {
+        if (engine.state == GameState.VERSUS_MAP) {
+            engine.state = GameState.VERSUS_SETUP
+            return true
+        }
         if (engine.state != GameState.START && engine.state != GameState.PLAYING) {
             if (engine.state == GameState.VERSUS) versus.abort()
             engine.state = GameState.START
@@ -573,15 +622,39 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             when {
                 r.closeBounds.contains(x, y) -> engine.state = GameState.START
                 r.startBounds.contains(x, y) -> {
+                    // próximo passo: escolher a arena
                     prefs.versusDifficulty = versusDifficulty.name
-                    syncVersusLayout()
-                    versus.start(versusDifficulty)
-                    engine.state = GameState.VERSUS
+                    engine.state = GameState.VERSUS_MAP
+                    soundManager.playWizard(WizardSfx.TWINKLE)
                 }
                 else -> r.difficultyBounds.forEachIndexed { i, b ->
                     if (b.contains(x, y)) {
                         versusDifficulty = Difficulty.values()[i]
                         soundManager.playWizard(WizardSfx.POP)
+                    }
+                }
+            }
+            return
+        }
+        if (engine.state == GameState.VERSUS_MAP) {
+            val a = arenaSelect
+            when {
+                a.backBounds.contains(x, y) -> engine.state = GameState.VERSUS_SETUP
+                a.battleBounds.contains(x, y) -> {
+                    prefs.versusArena = versusArena.id
+                    syncVersusLayout()
+                    versus.arena = versusArena
+                    versus.start(versusDifficulty)
+                    engine.state = GameState.VERSUS
+                }
+                else -> a.cardBounds.forEachIndexed { i, b ->
+                    if (b.contains(x, y)) {
+                        val chosen = Arena.values()[i]
+                        if (chosen != versusArena) {
+                            versusArena = chosen
+                            prefs.versusArena = chosen.id
+                            soundManager.playWizard(WizardSfx.POP)
+                        }
                     }
                 }
             }
@@ -615,9 +688,42 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         versus.onPlayerTap()
     }
 
+    /**
+     * Seleção de magos (coordenadas de tela): o card salva a skin na hora, aplica no mago
+     * (o mesmo usado no clássico e no 1v1) e dispara a reação de apresentação.
+     */
+    private fun handleSkinTouch(x: Float, y: Float) {
+        val sc = skinScreen
+        val t = frameTime / 1000f
+        when {
+            sc.closeBounds.contains(x, y) || sc.doneBounds.contains(x, y) -> engine.state = GameState.START
+            sc.magicBounds.contains(x, y) -> {
+                engine.wizard.showOff()
+                sc.onMagic(t)
+            }
+            else -> sc.cardBounds.forEachIndexed { i, b ->
+                if (b.contains(x, y)) {
+                    val skin = WizardSkin.values()[i]
+                    if (skin.id != prefs.wizardColor) {
+                        prefs.wizardColor = skin.id
+                        engine.wizard.skinColor = skin.id
+                        sc.onSelected(t)
+                        engine.wizard.presentSkin()
+                    } else {
+                        engine.wizard.presentSkin()
+                    }
+                }
+            }
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP) {
+        if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP) {
             if (event.action == MotionEvent.ACTION_DOWN) handleVersusTouch(event.x, event.y)
+            return true
+        }
+        if (engine.state == GameState.WIZARD_SKIN) {
+            if (event.action == MotionEvent.ACTION_DOWN) handleSkinTouch(event.x, event.y)
             return true
         }
         if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
@@ -662,24 +768,6 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                             soundManager.sfxEnabled = true
                         }
                         if (event.action == MotionEvent.ACTION_DOWN) soundManager.playBlockPlace() // prévia
-                    }
-                }
-                return true
-            }
-
-            if (engine.state == GameState.WIZARD_SKIN) {
-                if (event.action == MotionEvent.ACTION_DOWN) {
-                    if (uiRenderer.wizardSkinCloseBounds.contains(x, y)) {
-                        engine.state = GameState.START
-                        return true
-                    }
-                    for (pair in uiRenderer.wizardSkinCardBounds) {
-                        if (pair.first.contains(x, y)) {
-                            prefs.wizardColor = pair.second
-                            engine.wizard.skinColor = pair.second
-                            engine.state = GameState.START
-                            return true
-                        }
                     }
                 }
                 return true

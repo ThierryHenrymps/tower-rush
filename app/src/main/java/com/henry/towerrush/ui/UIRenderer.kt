@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.henry.towerrush.data.BotRankingManager
+import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.store.StoreManager
 import com.henry.towerrush.store.Theme
@@ -43,7 +44,6 @@ class UIRenderer(private val storeManager: StoreManager) {
     val versusButtonBounds = RectF()
     val botRankingCloseBounds = RectF()
     val settingsCloseBounds = RectF()
-    val wizardSkinCloseBounds = RectF()
     val volumeSliderBounds = RectF()
     val reviveButtonBounds = RectF()
     val sfxSliderBounds = RectF()
@@ -51,7 +51,6 @@ class UIRenderer(private val storeManager: StoreManager) {
     val powerUpCardBounds = mutableListOf<Pair<RectF, PowerUpType>>()
     val storeCardBounds = mutableListOf<Pair<RectF, Theme>>()
     val storeCloseBounds = RectF()
-    val wizardSkinCardBounds = mutableListOf<Pair<RectF, String>>()
     private val storeRects = Array(16) { RectF() }
 
     // Quanto a tela se estende além da área de conteúdo (para fundos em tela cheia).
@@ -83,7 +82,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     fun drawStartScreen(
         canvas: Canvas, width: Float, height: Float,
-        pulseAlpha: Int, highScore: Int, time: Long
+        pulseAlpha: Int, highScore: Int, time: Long, skin: WizardSkin
     ) {
         val u = width / 941f
         ensureLogo(u)
@@ -113,8 +112,7 @@ class UIRenderer(private val storeManager: StoreManager) {
         rect.set(676f * u, 40f * u, 782f * u, 146f * u)
         wizardSkinButtonBounds.set(rect)
         drawGlass(canvas, rect, 28f * u)
-        textPaint.textSize = 36f * u
-        canvas.drawText("🧙‍♂️", rect.centerX(), rect.centerY() + 13f * u, textPaint)
+        drawHatIcon(canvas, rect.centerX(), rect.centerY() + 22f * u, u, skin, time)
 
         // Logo
         val bob = sin(time / 900.0).toFloat() * 6f * u
@@ -1186,67 +1184,29 @@ class UIRenderer(private val storeManager: StoreManager) {
         canvas.drawCircle(b.left + fillW, b.centerY(), 24f * u, fillPaint)
     }
 
-    fun drawWizardSkinMenu(canvas: Canvas, width: Float, height: Float, selectedColor: String) {
-        wizardSkinCardBounds.clear()
-        val u = width / 941f
-        fillPaint.color = 0xB0090320.toInt()
-        drawFullScreen(canvas, width, height, fillPaint)
-
-        wizardSkinCloseBounds.set(34f * u, 50f * u, 122f * u, 138f * u)
-        drawGlass(canvas, wizardSkinCloseBounds, 28f * u)
+    /** Ícone do botão de magos: chapéu na cor do mago escolhido. */
+    private fun drawHatIcon(canvas: Canvas, cx: Float, base: Float, u: Float, skin: WizardSkin, time: Long) {
+        val sway = sin(time / 500.0).toFloat() * 3f * u
+        path.reset()
+        path.moveTo(cx - 26f * u, base - 8f * u)
+        path.quadTo(cx - 10f * u, base - 40f * u, cx + 4f * u + sway, base - 62f * u)
+        path.quadTo(cx + 8f * u, base - 34f * u, cx + 26f * u, base - 8f * u)
+        path.close()
+        fillPaint.shader = null
+        fillPaint.color = skin.main
+        canvas.drawPath(path, fillPaint)
         strokePaint.shader = null
-        strokePaint.color = Color.WHITE
-        strokePaint.strokeWidth = 6f * u
-        strokePaint.strokeCap = Paint.Cap.ROUND
-        canvas.drawLine(62f * u, 78f * u, 94f * u, 110f * u, strokePaint)
-        canvas.drawLine(94f * u, 78f * u, 62f * u, 110f * u, strokePaint)
-        strokePaint.strokeCap = Paint.Cap.BUTT
-
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = blackFace
-        textPaint.textSize = 48f * u
-        canvas.drawText("COR DO MAGO", width / 2f, 115f * u, textPaint)
-        textPaint.typeface = mediumFace
-        textPaint.textSize = 24f * u
-        textPaint.color = 0xFFD9C8FF.toInt()
-        canvas.drawText("Escolha a cor da vestimenta", width / 2f, 155f * u, textPaint)
-
-        val skins = listOf(
-            Triple("red", "Vermelho (Padrão)", 0xFFE8453C.toInt()),
-            Triple("blue", "Azul Místico", 0xFF3C7BE8.toInt()),
-            Triple("purple", "Roxo Arcano", 0xFF9B3BF0.toInt())
-        )
-
-        val top = 220f * u
-        val cardH = 150f * u
-        val margin = 50f * u
-        val w = width - margin * 2f
-
-        skins.forEachIndexed { index, skin ->
-            val ry = top + index * (cardH + 20f * u)
-            val cardRect = RectF(margin, ry, margin + w, ry + cardH)
-            wizardSkinCardBounds.add(Pair(cardRect, skin.first))
-
-            val isSelected = skin.first == selectedColor
-            drawGlass(canvas, cardRect, 30f * u, if (isSelected) 0xCC3D1C8C.toInt() else 0xB3180A44.toInt(), if (isSelected) 0xFFFFE27A.toInt() else 0x38FFFFFF)
-
-            fillPaint.color = skin.third
-            canvas.drawCircle(cardRect.left + 70f * u, cardRect.centerY(), 36f * u, fillPaint)
-
-            textPaint.textAlign = Paint.Align.LEFT
-            textPaint.typeface = boldFace
-            textPaint.color = if (isSelected) 0xFFFFE27A.toInt() else Color.WHITE
-            textPaint.textSize = 34f * u
-            canvas.drawText(skin.second, cardRect.left + 130f * u, cardRect.centerY() + 11f * u, textPaint)
-
-            if (isSelected) {
-                textPaint.textAlign = Paint.Align.RIGHT
-                textPaint.color = 0xFF9BFFC9.toInt()
-                textPaint.textSize = 28f * u
-                canvas.drawText("SELECIONADO", cardRect.right - 35f * u, cardRect.centerY() + 10f * u, textPaint)
-            }
-        }
-        textPaint.textAlign = Paint.Align.CENTER
+        strokePaint.color = skin.ink
+        strokePaint.strokeWidth = 4f * u
+        strokePaint.strokeJoin = Paint.Join.ROUND
+        canvas.drawPath(path, strokePaint)
+        rect2.set(cx - 38f * u, base - 14f * u, cx + 38f * u, base + 2f * u)
+        fillPaint.color = skin.dark
+        canvas.drawOval(rect2, fillPaint)
+        canvas.drawOval(rect2, strokePaint)
+        fillPaint.color = skin.trim
+        canvas.drawCircle(cx + 4f * u + sway, base - 62f * u, 6f * u, fillPaint)
+        canvas.drawCircle(cx + 4f * u + sway, base - 62f * u, 6f * u, strokePaint)
     }
 
     private fun drawLock(canvas: Canvas, cx: Float, cy: Float, u: Float) {

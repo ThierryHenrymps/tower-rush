@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Gera os efeitos sonoros originais do mago do Tower Rush (síntese própria, sem samples).
+Gera os efeitos mágicos (não vocais) originais do mago do Tower Rush (síntese própria, sem samples).
 
 Uso:  python3 tools/generate_wizard_sfx.py
-Saída: app/src/main/res/raw/wiz_*.wav  (22050 Hz, mono, 16 bits — curtos e leves)
+Saída: app/src/main/res/raw/wiz_*.wav
+As vocalizações (risadas, gritos...) ficam em tools/generate_wizard_voices.py.  (22050 Hz, mono, 16 bits — curtos e leves)
 """
 import math
 import os
@@ -126,25 +127,11 @@ for i, f in enumerate([E6, G6, A5 * 2, C6 * 2]):
 sparkle(d, 0.1, 0.4, 4, amp=0.08)
 save("wiz_twinkle", d, gain=0.6)
 
-# 3. risadinha: "hi-hi-hi-hi" com vibrato, descendo
-d = buf(0.75)
-for i in range(5):
-    f = 760 - i * 45
-    glide(d, i * 0.12, f * 1.08, f, 0.09, amp=0.4, vib=0.03, vib_rate=28, shape="soft", a=0.008, r=0.03)
-save("wiz_giggle", d, gain=0.6)
-
 # 4. ação espontânea: "boing" elástico
 d = buf(0.45)
 glide(d, 0.0, 220, 520, 0.12, amp=0.45, shape="soft", curve=0.6, a=0.005, r=0.02)
 glide(d, 0.11, 520, 300, 0.3, amp=0.35, vib=0.06, vib_rate=13, shape="soft", a=0.005, r=0.12)
 save("wiz_pop", d, gain=0.55)
-
-# 5. surpresa: "ôô!" subindo rápido (apito) + pinguinho
-d = buf(0.5)
-glide(d, 0.0, 420, 980, 0.22, amp=0.4, shape="soft", curve=0.5, a=0.01, r=0.04)
-glide(d, 0.2, 980, 900, 0.2, amp=0.25, vib=0.04, vib_rate=9, shape="sine", a=0.005, r=0.12)
-bell(d, 0.22, 2093, 0.2, amp=0.1, decay=12)
-save("wiz_surprise", d, gain=0.55)
 
 # 6. feitiço sendo carregado: varredura ascendente cintilante
 d = buf(0.8)
@@ -160,23 +147,3 @@ for i, f in enumerate([C5, E5, G5, 987.77, C6 * 1.122]):
 sparkle(d, 0.05, 0.6, 9, lo=2500, hi=5000, amp=0.09)
 save("wiz_grant", d, gain=0.65)
 
-# 8. comemoração: "ta-da!" curto
-d = buf(0.75)
-bell(d, 0.0, G5, 0.3, amp=0.3, decay=9)
-bell(d, 0.09, C6, 0.3, amp=0.3, decay=9)
-for f in (C6, E6, G6):
-    bell(d, 0.2, f, 0.55, amp=0.22, decay=4.5)
-sparkle(d, 0.25, 0.35, 5, amp=0.08)
-save("wiz_cheer", d, gain=0.6)
-
-# 9. descansar/deitar: bocejo suave descendo
-d = buf(0.85)
-glide(d, 0.0, 330, 400, 0.25, amp=0.3, shape="soft", a=0.08, r=0.05)
-glide(d, 0.22, 400, 210, 0.6, amp=0.3, vib=0.02, vib_rate=5, shape="soft", a=0.05, r=0.3)
-save("wiz_yawn", d, gain=0.45)
-
-# 10. tristeza (fim de jogo): "uó-uóóó" descendo, sem ser pesado
-d = buf(0.95)
-glide(d, 0.0, 392, 370, 0.3, amp=0.35, vib=0.02, vib_rate=6, shape="tri", a=0.02, r=0.06)
-glide(d, 0.32, 349, 262, 0.6, amp=0.35, vib=0.035, vib_rate=6, shape="tri", a=0.02, r=0.3)
-save("wiz_sad", d, gain=0.5)
