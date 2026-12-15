@@ -1,0 +1,380 @@
+package com.henry.towerrush.versus
+
+import android.os.SystemClock
+import com.henry.towerrush.data.GamePreferences
+import com.henry.towerrush.entities.Wizard
+import com.henry.towerrush.media.WizardSfx
+import com.henry.towerrush.powerups.PowerUpType
+import com.henry.towerrush.store.StoreManager
+import kotlin.random.Random
+
+/**
+ * Wizard Battle — 1v1 (jogador × bot). Independente do modo clássico: tem seus próprios
+ * participantes, magos e máquina de estados. Reaproveita a física/encaixe, os poderes,
+ * as maldições e o personagem do mago.
+ */
+class VersusEngine(private val prefs: GamePreferences, private val store: StoreManager) {
+    enum class Phase { COUNTDOWN, PLAYING, FINISHED }
+
+    /** Evento do mago de um participante (cartas na mesa). */
+    class WizardEvent(val kind: EventKind, val powers: List<PowerUpType>, val curses: List<VersusCurse>) {
+        var chosen = -1
+        var t = 0f
+        /** Valor de [t] no momento da escolha (animação do card escolhido). */
+        var chosenT = 0f
+        val size: Int get() = if (kind == EventKind.CURSE) curses.size else powers.size
+    }
+
+    val player = Builder(isPlayer = true)
+    val bot = Builder(isPlayer = false)
+    val playerWizard = Wizard()
+    val botWizard = Wizard()
+    val layout = VersusLayout()
+    private val brain = BotBrain()
+
+    var difficulty = Difficulty.NORMAL
+    var phase = Phase.COUNTDOWN; private set
+    var phaseT = 0f; private set
+    var playerEvent: WizardEvent? = null; private set
+    var botEvent: WizardEvent? = null; private set
+    /** true = jogador venceu (válido em [Phase.FINISHED]). */
+    var playerWon = false; private set
+    var reward = 0; private set
+    var finishedAtMs = 0L; private set
+
+    /** Disparado quando um participante perde uma chance / encaixa / recebe maldição (sons na View). */
+    var onPlaced: ((Builder, Builder.Outcome) -> Unit)? = null
+    var onMagicEvent: (() -> Unit)? = null
+
+    var metrics: WorldMetrics? = null; private set
+    /** Toques chegam pela thread de UI; são aplicados na thread do jogo em [update]. */
+    @Volatile private var pendingTaps = 0
+    @Volatile private var pendingCard = -1
+    private val pts = FloatArray(2)
+    private val reactions = ArrayList<Pair<Float, () -> Unit>>()
+    private var lookSwapT = 0f
+    private var lookAtRival = true
+    private val seenEvents = IntArray(2)
+
+    fun setMetrics(m: WorldMetrics) { metrics = m }
+
+    fun skinFor(color: String): String = if (color == "purple") "red" else "purple"
+
+    fun start(d: Difficulty) {
+        val m = metrics ?: return
+        difficulty = d
+        val theme = store.getCurrentTheme()
+        player.reset(m, theme.colors, theme.id == "aquatic")
+        bot.reset(m, RIVAL_COLORS, false)
+        brain.reset()
+        playerWizard.skinColor = prefs.wizardColor
+        botWizard.skinColor = skinFor(prefs.wizardColor)
+        playerWizard.onNewGame(); botWizard.onNewGame()
+        playerEvent = null; botEvent = null
+        reactions.clear()
+        seenEvents[0] = 0; seenEvents[1] = 0
+        playerWon = false; reward = 0
+        phase = Phase.COUNTDOWN
+        phaseT = 0f
+        layout.resetCameras(m.baseY)
+        later(0.4f) { playerWizard.taunt() }
+        later(1.1f) { botWizard.expressAngry(1.6f) }
+    }
+
+    // ================================================================ atualização
+
+    fun update(dt: Float) {
+        phaseT += dt
+        if (pendingTaps > 0) { pendingTaps = 0; doPlayerTap() }
+        if (pendingCard >= 0) { val c = pendingCard; pendingCard = -1; doChooseCard(c) }
+        val running = phase == Phase.PLAYING
+        player.update(dt, running)
+        bot.update(dt, running)
+
+        when (phase) {
+            Phase.COUNTDOWN -> if (phaseT >= COUNTDOWN_SECONDS) {
+                phase = Phase.PLAYING; phaseT = 0f
+                player.spawn(); bot.spawn()
+            }
+            Phase.PLAYING -> {
+                updateBot(dt)
+                updateEvents(dt)
+                checkReactions(player, bot, 0)
+                checkReactions(bot, player, 1)
+                if (player.isOut || bot.isOut) finish()
+            }
+            Phase.FINISHED -> {}
+        }
+
+        // reações agendadas
+        var i = reactions.size - 1
+        while (i >= 0) {
+            val (t, f) = reactions[i]
+            val nt = t - dt
+            if (nt <= 0f) { reactions.removeAt(i); f() } else reactions[i] = nt to f
+            i--
+        }
+
+        placeWizards(dt)
+        playerWizard.update()
+        botWizard.update()
+        player.tower.getTopBlock()?.let { layout.followCamera(0, it.y) }
+        bot.tower.getTopBlock()?.let { layout.followCamera(1, it.y) }
+    }
+
+    private fun later(t: Float, f: () -> Unit) { reactions.add(t to f) }
+
+    private fun updateBot(dt: Float) {
+        val m = metrics ?: return
+        if (brain.update(bot, difficulty, m.unit, dt)) {
+            bot.place()?.let { afterPlacement(bot, it) }
+        }
+    }
+
+    fun onPlayerTap() { pendingTaps++ }
+
+    private fun doPlayerTap() {
+        if (phase != Phase.PLAYING || playerEvent != null) return
+        player.place()?.let { afterPlacement(player, it) }
+    }
+
+    private fun afterPlacement(b: Builder, o: Builder.Outcome) {
+        onPlaced?.invoke(b, o)
+        if (o == Builder.Outcome.MISS) return
+        if (VersusRules.shouldSummon(b.height)) summon(b) else b.continueAfterPlacement()
+    }
+
+    /** Reações dos magos aos acontecimentos de cada torre. */
+    private fun checkReactions(me: Builder, rival: Builder, idx: Int) {
+        if (me.events == seenEvents[idx]) return
+        seenEvents[idx] = me.events
+        val mine = wizardOf(me)
+        val theirs = wizardOf(rival)
+        when (me.lastOutcome) {
+            Builder.Outcome.PERFECT -> {
+                mine.celebrate()
+                if (me.perfectStreak >= 3) later(0.3f) { theirs.expressAngry(1.8f) }
+            }
+            Builder.Outcome.CUT -> if (me.lastCutRatio > 0.35f) {
+                // a torre quase caiu: o rival se assusta e, se for o caso, provoca
+                theirs.expressSurprise()
+                later(1.2f) { theirs.taunt(1.6f) }
+            }
+            Builder.Outcome.SAVED -> mine.celebrate()
+            Builder.Outcome.MISS -> {
+                if (me.isOut) return
+                mine.expressAngry(2.2f)
+                later(0.35f) { theirs.taunt() }
+            }
+            null -> {}
+        }
+    }
+
+    private fun wizardOf(b: Builder) = if (b === player) playerWizard else botWizard
+
+    // ================================================================ magos e cartas
+
+    private fun summon(b: Builder) {
+        b.pauseForWizard()
+        b.appearances++
+        val kind = VersusRules.eventKind(b.appearances)
+        val ev = if (kind == EventKind.CURSE) WizardEvent(kind, emptyList(), VersusRules.curseOffer())
+        else WizardEvent(kind, VersusRules.powerOffer(), emptyList())
+        val wz = wizardOf(b)
+        wz.summon(ev.powers)
+        if (b === player) {
+            playerEvent = ev
+            onMagicEvent?.invoke()
+        } else {
+            botEvent = ev
+        }
+    }
+
+    private fun updateEvents(dt: Float) {
+        playerEvent?.let { ev ->
+            ev.t += dt
+            // sem resposta: o mago escolhe sozinho (a partida não pode travar)
+            if (ev.chosen < 0 && ev.t > VersusRules.CHOICE_SECONDS && playerWizard.acceptingChoice) {
+                doChooseCard(Random.nextInt(ev.size))
+            }
+        }
+        botEvent?.let { ev ->
+            ev.t += dt
+            if (ev.chosen < 0 && botWizard.acceptingChoice) {
+                val think = difficulty.thinkMin + (difficulty.thinkMax - difficulty.thinkMin) * thinkJitter
+                if (ev.t >= think) {
+                    val idx = if (ev.kind == EventKind.CURSE) {
+                        VersusRules.botPickCurse(ev.curses, difficulty, rivalView(player))
+                    } else {
+                        VersusRules.botPickPower(ev.powers, difficulty, bot.hearts, bot.widthRatio)
+                    }
+                    resolveChoice(bot, ev, idx)
+                }
+            }
+        }
+    }
+
+    private var thinkJitter = 0.5f
+
+    private fun rivalView(b: Builder) = RivalView(b.hearts, b.widthRatio, b.speedRatio, b.perfectStreak, b.activeCurses)
+
+    /** Toque do jogador numa carta (índice 0..2). */
+    fun choosePlayerCard(index: Int) { pendingCard = index }
+
+    private fun doChooseCard(index: Int) {
+        val ev = playerEvent ?: return
+        if (ev.chosen >= 0 || !playerWizard.acceptingChoice || index !in 0 until ev.size) return
+        resolveChoice(player, ev, index)
+    }
+
+    private fun resolveChoice(me: Builder, ev: WizardEvent, index: Int) {
+        ev.chosen = index
+        ev.chosenT = ev.t
+        val rival = if (me === player) bot else player
+        val wz = wizardOf(me)
+        val rivalWz = wizardOf(rival)
+        if (ev.kind == EventKind.POWER_UP) {
+            val type = ev.powers[index]
+            topScreen(me, pts)
+            wz.castSpell(type, pts[0], pts[1]) {
+                me.powerUps.applyPowerUp(type)
+                endEvent(me)
+            }
+        } else {
+            val curse = ev.curses[index]
+            topScreen(rival, pts)
+            rivalWz.expressSurprise()
+            wz.castCurse(curse.title, curse.color, pts[0], pts[1]) {
+                if (phase == Phase.PLAYING) rival.applyCurse(curse)
+                rivalWz.expressSurprise()
+                later(0.9f) { rivalWz.expressAngry() }
+                endEvent(me)
+            }
+        }
+    }
+
+    private fun endEvent(me: Builder) {
+        if (me === player) playerEvent = null else {
+            botEvent = null
+            thinkJitter = Random.nextFloat()
+        }
+        if (phase == Phase.PLAYING) me.resume()
+    }
+
+    /** Centro da face superior do topo da torre de [b], em coordenadas de tela. */
+    fun topScreen(b: Builder, out: FloatArray) {
+        val side = if (b === player) 0 else 1
+        val top = b.tower.getTopBlock()
+        if (top == null) { out[0] = layout.sideCenterX(side); out[1] = layout.height * 0.6f; return }
+        val v = FloatArray(8)
+        top.topVertices(v)
+        out[0] = layout.worldToScreenX(side, (v[0] + v[4]) * 0.5f)
+        out[1] = layout.worldToScreenY(side, (v[1] + v[5]) * 0.5f)
+    }
+
+    private fun finish() {
+        if (phase == Phase.FINISHED) return
+        phase = Phase.FINISHED
+        phaseT = 0f
+        finishedAtMs = SystemClock.uptimeMillis()
+        playerWon = bot.isOut && !player.isOut
+        player.pauseForWizard(); bot.pauseForWizard()
+        playerEvent = null; botEvent = null
+        playerWizard.onNewGame(); botWizard.onNewGame()
+        val winner = if (playerWon) playerWizard else botWizard
+        val loser = if (playerWon) botWizard else playerWizard
+        later(0.6f) { winner.celebrateLong(4.5f); loser.expressSad() }
+        later(5.2f) { winner.taunt(2.5f); loser.expressAngry(2.5f) }
+        if (playerWon) {
+            reward = VersusRules.WIN_REWARD
+            prefs.coins += reward
+        }
+    }
+
+    /** Sai da partida (menu/voltar): cancela tudo. */
+    fun abort() {
+        playerEvent = null; botEvent = null
+        reactions.clear()
+        playerWizard.onNewGame(); botWizard.onNewGame()
+        phase = Phase.FINISHED
+    }
+
+    /** Tela de escolha de dificuldade: os dois magos se encarando no topo do painel. */
+    fun updatePreview(cxL: Float, cxR: Float, feet: Float, s: Float) {
+        playerWizard.skinColor = prefs.wizardColor
+        botWizard.skinColor = skinFor(prefs.wizardColor)
+        playerWizard.setHome(cxL, feet, s, 0f, 0f)
+        botWizard.setHome(cxR, feet, s, 0f, 0f)
+        playerWizard.setLookTarget(botWizard.x, botWizard.y - 240f * s)
+        botWizard.setLookTarget(playerWizard.x, playerWizard.y - 240f * s)
+        previewT += 1f / 60f
+        if (previewT > 3.2f) {
+            previewT = 0f
+            previewTurn = !previewTurn
+            if (previewTurn) { playerWizard.taunt(1.8f); later(0.6f) { botWizard.expressAngry(1.8f) } }
+            else { botWizard.taunt(1.8f); later(0.6f) { playerWizard.expressSurprise() } }
+        }
+        var i = reactions.size - 1
+        while (i >= 0) {
+            val (t, f) = reactions[i]
+            val nt = t - 1f / 60f
+            if (nt <= 0f) { reactions.removeAt(i); f() } else reactions[i] = nt to f
+            i--
+        }
+        playerWizard.update()
+        botWizard.update()
+    }
+
+    private var previewT = 2.5f
+    private var previewTurn = false
+
+    // ================================================================ posição dos magos
+
+    private fun placeWizards(dt: Float) {
+        val l = layout
+        if (l.width <= 0f) return
+        val s = l.wizardScale
+        val feet = l.wizardFeetY
+        // cada mago passeia só na sua metade, sem cruzar o centro
+        val pLo = l.safeLeft + 160f * s
+        val pHi = l.width / 2f - 175f * s
+        playerWizard.setHome(pHi, feet, s, (pHi - pLo).coerceAtLeast(0f), 0f)
+        val bLo = l.width / 2f + 175f * s
+        val bHi = l.width - l.safeRight - 160f * s
+        botWizard.setHome(bLo, feet, s, 0f, (bHi - bLo).coerceAtLeast(0f))
+
+        // palcos: o do jogador fica acima do painel de cartas; o do bot, sobre a própria torre
+        playerWizard.setStage(l.width * 0.27f, cardsTop() - 18f * l.u, s * 1.35f)
+        botWizard.setStage(l.width * 0.75f, feet + 40f * s, s * 1.2f)
+
+        // olhares: alternam entre o rival e o próprio bloco
+        lookSwapT -= dt
+        if (lookSwapT <= 0f) {
+            lookAtRival = !lookAtRival
+            lookSwapT = if (lookAtRival) 1.5f + Random.nextFloat() * 2f else 2.5f + Random.nextFloat() * 3f
+        }
+        aim(playerWizard, botWizard, player, 0)
+        aim(botWizard, playerWizard, bot, 1)
+    }
+
+    private fun aim(me: Wizard, rival: Wizard, b: Builder, side: Int) {
+        val mv = b.moving
+        if (lookAtRival || mv == null || phase != Phase.PLAYING) {
+            me.setLookTarget(rival.x, rival.y - 240f * rival.scale)
+        } else {
+            me.setLookTarget(layout.worldToScreenX(side, mv.ax + mv.width * 0.3f), layout.worldToScreenY(side, mv.ay))
+        }
+    }
+
+    /** Topo do painel de cartas do jogador (tela). */
+    fun cardsTop(): Float = layout.areaTop + (layout.areaBottom - layout.areaTop) * 0.22f
+
+
+    companion object {
+        const val COUNTDOWN_SECONDS = 2.6f
+        /** Paleta do rival: magenta/coral, para as torres nunca se confundirem. */
+        val RIVAL_COLORS = listOf(
+            0xFFE0457B.toInt(), 0xFFFF7A59.toInt(), 0xFFB23A9A.toInt(), 0xFFFF9EC4.toInt(), 0xFF7E3FD0.toInt()
+        )
+    }
+}

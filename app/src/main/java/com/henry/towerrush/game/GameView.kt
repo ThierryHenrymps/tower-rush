@@ -209,24 +209,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         )
     }
 
-    // TEMP-DEBUG-BEGIN
-    @Volatile var debugCmd: String? = null
-    private fun runDebug() {
-        val c = debugCmd ?: return
-        debugCmd = null
-        val p = c.split(":")
-        when (p[0]) {
-            "vs" -> { syncVersusLayout(); versusDifficulty = Difficulty.valueOf(p[1]); versus.start(versusDifficulty); engine.state = GameState.VERSUS }
-            "setup" -> engine.state = GameState.VERSUS_SETUP
-            "menu" -> engine.state = GameState.START
-            "classic" -> engine.startNewGame()
-            else -> versus.debug(p)
-        }
-    }
-    // TEMP-DEBUG-END
 
     private fun update() {
-        runDebug()
         engine.wizard.skinColor = prefs.wizardColor
         engine.update()
         if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP) {
