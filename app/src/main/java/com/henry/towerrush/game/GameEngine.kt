@@ -59,6 +59,9 @@ class GameEngine(
     var lastCutWidth: Float = 0f
         private set
 
+    /** O mago equipado constrói com água? Os blocos nascem como molde (só muda o desenho). */
+    var waterBuild: () -> Boolean = { false }
+
     fun setup(w: Float, h: Float) {
         screenWidth = w
         screenHeight = h
@@ -127,7 +130,7 @@ class GameEngine(
             height = blockHeight,
             color = color,
             isAquatic = isAquatic
-        )
+        ).also { if (waterBuild()) it.beginWaterMold() }
     }
 
     fun update() {

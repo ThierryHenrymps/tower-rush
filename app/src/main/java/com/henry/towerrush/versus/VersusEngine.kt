@@ -39,6 +39,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
 
     /** Mago equipado pelo jogador (validado pelo CosmeticsManager; ver GameView). */
     var equippedWizard: () -> String = { prefs.wizardColor }
+    /** O mago do jogador constrói com água? (definido pelo GameView a partir dos cosméticos) */
+    var waterBuild: () -> Boolean = { false }
     var phase = Phase.COUNTDOWN; private set
     var phaseT = 0f; private set
     var playerEvent: WizardEvent? = null; private set
@@ -76,6 +78,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         difficulty = d
         val theme = store.getCurrentTheme()
         player.reset(m, theme.colors, theme.id == "aquatic")
+        player.waterBuild = waterBuild()
+        bot.waterBuild = false
         bot.reset(m, RIVAL_COLORS, false)
         brain.reset()
         playerWizard.skinColor = equippedWizard()

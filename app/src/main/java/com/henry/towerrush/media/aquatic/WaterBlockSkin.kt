@@ -40,8 +40,9 @@ class WaterBlockSkin(
     private val slope: Float = 0.5f,
     var lowQuality: Boolean = false
 ) {
-    private val cosT = (1.0 / sqrt(1.0 + slope * slope)).toFloat()
-    private val sinT = slope * cosT
+    /** cos/sin do ângulo das arestas (o Block usa cosT para converter px em unidades da skin). */
+    val cosT = (1.0 / sqrt(1.0 + slope * slope)).toFloat()
+    val sinT = slope * cosT
 
     /** Largura total do bloco na tela, em unidades do modelo (use para calcular a escala). */
     val screenWidthUnits: Float get() = (widthUnits + depthUnits) * cosT

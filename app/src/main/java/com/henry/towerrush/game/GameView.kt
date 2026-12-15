@@ -65,12 +65,15 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         b.topVertices(wfxTop)
         out[0] = (wfxTop[0] + wfxTop[4]) * 0.5f
         out[1] = (wfxTop[1] + wfxTop[5]) * 0.5f + cameraY
+        out[2] = 1f
     }
     /** 1v1: lado do jogador (0) no layout dividido. */
     private val versusMapper = WaterBuildFx.ScreenMapper { b, out ->
         b.topVertices(wfxTop)
-        out[0] = versus.layout.worldToScreenX(0, (wfxTop[0] + wfxTop[4]) * 0.5f)
+        val wx = (wfxTop[0] + wfxTop[4]) * 0.5f
+        out[0] = versus.layout.worldToScreenX(0, wx)
         out[1] = versus.layout.worldToScreenY(0, (wfxTop[1] + wfxTop[5]) * 0.5f)
+        out[2] = versus.layout.worldToScreenX(0, wx + 100f) / 100f - out[0] / 100f
     }
     private val engine = GameEngine(prefs, storeManager)
     private val uiRenderer = UIRenderer(storeManager)
@@ -110,6 +113,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var storeMessage: String? = null
     private var storeMessageUntil = 0L
     private var seenPlacements = 0
+    /** Toque da partida clássica: aplicado na thread do jogo (sem corrida com o desenho). */
+    @Volatile private var pendingTap = false
 
     // Torre decorativa da tela inicial (não participa da lógica do jogo).
     private val showcaseTower = Tower()
@@ -133,9 +138,21 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         versus.onPlaced = { b, outcome ->
             if (outcome != Builder.Outcome.MISS) {
                 val placed = b.lastPlaced
-                if (b.isPlayer && placed != null && cosmetics.waterBuildEquipped && versus.playerWizard.isVisible) {
-                    // skin Aquática: o mago conjura a água que vira o bloco (som próprio)
-                    waterFx.start(versus.playerWizard, placed, versusMapper)
+                val perfect = outcome == Builder.Outcome.PERFECT
+                // skin Aquática: o mago conjura a água que vira o bloco (som próprio). Sequência
+                // única: só começa para um bloco em molde; se não der, o bloco fica sólido na hora.
+                val water = b.isPlayer && placed != null && placed.waterPhase == Block.WaterPhase.MOLD &&
+                    versus.playerWizard.isVisible &&
+                    waterFx.start(versus.playerWizard, placed, versusMapper) {
+                        if (perfect) b.effects.spawnPerfect(placed)
+                        versus.playerWizard.waterBuildFinished(perfect, outcome == Builder.Outcome.CUT)
+                    }
+                if (!water && placed != null && placed.isWaterBuilding) {
+                    placed.finishWaterBuild()
+                    if (perfect) b.effects.spawnPerfect(placed)
+                }
+                if (water) {
+                    // som e efeitos ficam por conta da sequência de água
                 } else if (b.isPlayer) {
                     soundManager.playBlockPlace()
                 } else {
@@ -150,6 +167,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
         // o mago equipado vem sempre validado (premium bloqueado volta a um gratuito)
         engine.equippedWizard = { cosmetics.equippedWizardId }
+        engine.waterBuild = { cosmetics.waterBuildEquipped }
+        versus.waterBuild = { cosmetics.waterBuildEquipped }
         versus.equippedWizard = { cosmetics.equippedWizardId }
         // Áreas seguras (notch, câmera, barras do sistema): o cenário ocupa a tela toda,
         // mas HUD e botões ficam fora dessas regiões.
@@ -279,6 +298,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         soundManager.update()
         waterFx.update()
         if (waterFx.isBusy && !inBuildState()) waterFx.clear()
+        if (pendingTap) {
+            pendingTap = false
+            engine.onScreenTapped(0f, 0f)
+        }
         engine.update()
         if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP) {
             syncVersusLayout()
@@ -345,6 +368,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             // novo jogo
             seenPlacements = count
             effects.clear()
+            waterFx.clear()
             cameraY = 0f
         } else if (count != seenPlacements) {
             seenPlacements = count
@@ -450,18 +474,24 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun onBlockPlaced() {
         val placed = engine.lastPlacedBlock ?: return
-        placed.landedAtMs = SystemClock.uptimeMillis()
-        if (cosmetics.waterBuildEquipped && engine.wizard.isVisible) {
-            // skin Aquática: o Maré conjura água que se materializa no bloco
-            waterFx.start(engine.wizard, placed, classicMapper)
-            if (engine.lastWasPerfect) {
-                effects.spawnPerfect(placed)
-                engine.wizard.celebrate()
-            } else if (engine.lastCutWidth > 1f) {
-                effects.spawnDebris(engine.lastCutX, engine.lastCutWidth, placed)
-                engine.wizard.expressSurprise()
+        val perfect = engine.lastWasPerfect
+        val cut = !perfect && engine.lastCutWidth > 1f
+        if (placed.waterPhase == Block.WaterPhase.MOLD) {
+            // skin Aquática: UMA sequência — o Maré conjura a água que vira o bloco. O bloco nunca
+            // aparece sólido antes da água chegar (é um molde desde que surgiu).
+            val started = engine.wizard.isVisible && waterFx.start(engine.wizard, placed, classicMapper) {
+                if (perfect) effects.spawnPerfect(placed)
+                engine.wizard.waterBuildFinished(perfect, cut)
             }
-        } else if (placed.isAquatic) {
+            if (started) {
+                // o pedaço cortado do molde cai na hora (é água escorrendo)
+                if (cut) effects.spawnDebris(engine.lastCutX, engine.lastCutWidth, placed)
+                return
+            }
+            placed.finishWaterBuild()   // mago fora de cena: bloco sólido, encaixe normal
+        }
+        placed.landedAtMs = SystemClock.uptimeMillis()
+        if (placed.isAquatic) {
             soundManager.playWaterSplash()
             effects.spawnWaterSplash(placed)
         } else {
@@ -829,6 +859,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         b.topVertices(wfxTop)
         out[0] = (wfxTop[0] + wfxTop[4]) * 0.5f
         out[1] = (wfxTop[1] + wfxTop[5]) * 0.5f
+        out[2] = 1f
     }
 
     /** Cria um bloco de exemplo ao lado do mago e conjura água nele (só na vitrine). */
@@ -847,6 +878,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val by = ay + (bx - IsoProjection.xRef) * uy
         val colors = storeManager.getCurrentTheme().colors
         val block = Block(bx, by, w, hgt, colors[(skinDemoCount++) % colors.size], d)
+        block.beginWaterMold()
         skinDemo = block
         skinDemoAt = SystemClock.uptimeMillis()
         waterFx.start(engine.wizard, block, screenMapper)
@@ -1021,7 +1053,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 return true
             }
 
-            engine.onScreenTapped(x, y)
+            // só o toque inicial encaixa (ACTION_MOVE colocava blocos extras ao arrastar o dedo)
+            if (event.action == MotionEvent.ACTION_DOWN) pendingTap = true
         }
         return true
     }

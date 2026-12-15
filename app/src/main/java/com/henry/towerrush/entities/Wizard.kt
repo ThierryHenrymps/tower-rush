@@ -360,6 +360,18 @@ class Wizard {
     }
 
     /** Reação curta (encaixe perfeito etc.). */
+    /**
+     * Fim da construção com água: só a voz e um brilho na ponta do cajado — a magia já foi o
+     * gesto, então não se inicia uma segunda animação de corpo inteiro.
+     */
+    fun waterBuildFinished(perfect: Boolean, cut: Boolean) {
+        if (phase != Phase.MASCOT && phase != Phase.RETURNING) return
+        when {
+            perfect -> { voice(Voice.APPROVE); burst(tipScreenX, tipScreenY, 10, 5f * scale) }
+            cut -> voice(Voice.SURPRISE)
+        }
+    }
+
     fun celebrate() = react(Action.CELEBRATE, 1.5f, Voice.APPROVE) { burst(x, y - 330f * scale, 14, 6f * scale) }
     fun expressSurprise() = react(Action.SURPRISED, 1.2f, Voice.SURPRISE) {}
     fun expressSad() = react(Action.SAD, 3.2f, Voice.LOSE) {}
@@ -412,14 +424,32 @@ class Wizard {
      * que vira o bloco. Só visual — o bloco já foi colocado pelo motor do jogo.
      * Funciona com o mago em cena (mascote/retornando); nas apresentações é ignorado.
      */
-    fun conjureWater(targetX: Float, targetY: Float) {
+    fun conjureWater(targetX: Float, targetY: Float, raise: Float = RAISE_TIME, total: Float = CONJURE_TIME) {
         if (phase != Phase.MASCOT && phase != Phase.RETURNING) return
-        conjureT = 0f
+        conjureRaise = raise
+        conjureTotal = maxOf(total, raise + 0.1f)
+        // já apontando (colocações seguidas): continua apontando, sem erguer o cajado de novo
+        conjureT = if (conjureT >= raise) raise else 0f
         conjureTX = targetX
         conjureTY = targetY
         // interrompe ações longas (deitar/sentar) para a conjuração ficar legível
         if (action == Action.LIE_DOWN || action == Action.SIT || action == Action.THINK) pickAction(Action.FLOAT, 1.2f)
     }
+
+    /** Atualiza o alvo da conjuração (a câmera pode mover o bloco na tela). */
+    fun retargetConjure(targetX: Float, targetY: Float) {
+        if (conjureT < 0f) return
+        conjureTX = targetX
+        conjureTY = targetY
+    }
+
+    /** Interrompe a conjuração (o mago volta à pose normal suavemente). */
+    fun cancelConjure() {
+        conjureT = -1f
+    }
+
+    private var conjureRaise = RAISE_TIME
+    private var conjureTotal = CONJURE_TIME
 
     private fun applyConjure(o: Pose) {
         val k = conjureT
@@ -427,15 +457,17 @@ class Wizard {
         val shX = x + SHOULDER_X * scale
         val shY = y + SHOULDER_Y * scale
         val aim = atan2(conjureTY - shY, conjureTX - shX)
-        if (k < RAISE_TIME) {
+        val follow = smoothstep(conjureTotal - 0.16f, conjureTotal, k)
+        if (k < conjureRaise) {
             // 1) ergue o cajado bem alto, braço esticado para cima
-            o.rArm = -1.25f; o.staff = -1.62f; o.lArm = -2.2f
+            o.rArm = -1.25f; o.staff = -1.62f; o.lArm = -2.2f; o.bodyDy = -4f
         } else {
-            // 2) aponta para o ponto de construção (o fluxo sai da ponta)
-            o.rArm = aim * 0.75f - 0.2f; o.staff = aim; o.lArm = -2.45f
+            // 2) aponta para o ponto de construção (o fluxo sai da ponta); no fim, um leve
+            //    "floreio" para cima antes de devolver a pose ao idle
+            o.rArm = aim * 0.75f - 0.2f - 0.35f * follow; o.staff = aim - 0.5f * follow; o.lArm = -2.45f + 0.6f * follow
         }
         o.glow = 1.6f; o.eyeWide = 1.1f; o.brow = 0.45f; o.smile = 0.9f
-        o.mouthOpen = if (k < RAISE_TIME) 0.15f else 0.45f
+        o.mouthOpen = if (k < conjureRaise) 0.15f else 0.45f * (1f - follow) + 0.1f
         o.lid = 0f; o.lie = 0f; o.sit = 0f; o.think = 0f; o.zzz = 0f
         val dx = conjureTX - headScreenX
         val dy = conjureTY - headScreenY
@@ -537,9 +569,9 @@ class Wizard {
 
         if (conjureT >= 0f) {
             conjureT += dt
-            if (conjureT > CONJURE_TIME || (phase != Phase.MASCOT && phase != Phase.RETURNING)) conjureT = -1f
+            if (conjureT > conjureTotal || (phase != Phase.MASCOT && phase != Phase.RETURNING)) conjureT = -1f
         }
-        val glowTarget = if (conjureT >= 0f) 1f - smoothstep(CONJURE_TIME - 0.15f, CONJURE_TIME, conjureT) else 0f
+        val glowTarget = if (conjureT >= 0f) 1f - smoothstep(conjureTotal - 0.15f, conjureTotal, conjureT) else 0f
         conjureGlow += (glowTarget - conjureGlow) * 0.3f
 
         updateMovement(dt)

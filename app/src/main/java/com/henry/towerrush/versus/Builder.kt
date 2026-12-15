@@ -86,6 +86,8 @@ class Builder(val isPlayer: Boolean) {
     private lateinit var m: WorldMetrics
     private var palette: List<Int> = listOf(0)
     private var aquatic = false
+    /** Construção com água (mago Maré): os blocos nascem como molde de água (só desenho). */
+    var waterBuild = false
     private var speed = 0f
     var movingRight = true; private set
     private var respawnT = 0f
@@ -138,7 +140,7 @@ class Builder(val isPlayer: Boolean) {
             height = m.blockHeight,
             color = palette[(height + 1) % palette.size],
             isAquatic = aquatic
-        )
+        ).also { if (waterBuild) it.beginWaterMold() }
     }
 
     /** Atualização por quadro (~60 fps). [running] = partida em andamento. */
@@ -228,7 +230,8 @@ class Builder(val isPlayer: Boolean) {
         height++
         if (outcome == Outcome.PERFECT) {
             perfects++; perfectStreak++
-            effects.spawnPerfect(cur)
+            // com água, o brilho do encaixe perfeito sai quando o bloco se materializa
+            if (!cur.isWaterBuilding) effects.spawnPerfect(cur)
         } else {
             perfectStreak = 0
         }

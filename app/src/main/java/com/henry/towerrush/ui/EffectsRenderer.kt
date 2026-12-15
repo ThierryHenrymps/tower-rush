@@ -30,6 +30,8 @@ class EffectsRenderer {
     fun spawnDebris(cutX: Float, cutWidth: Float, source: Block) {
         if (cutWidth < 2f) return
         val piece = Block(cutX, source.y, cutWidth, source.height, source.color, source.depth, source.isAquatic)
+        // o pedaço cortado de um molde de água cai como água, não como bloco sólido
+        if (source.isWaterBuilding) piece.beginWaterMold()
         val dir = if (cutX > source.x) 1f else -1f
         debris.add(Debris(piece, dir * source.height * 0.03f, -source.height * 0.04f, 1f))
     }
