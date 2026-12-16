@@ -96,7 +96,13 @@ class VersusLayout {
     fun resetCameras(baseTopY: Float) {
         camera[0] = cameraTarget(baseTopY)
         camera[1] = camera[0]
+        camStart = camera[0]
     }
+
+    private var camStart = 0f
+
+    /** Quanto (px de tela) as câmeras já subiram desde o início do duelo (média dos dois lados). Só para paralaxe do cenário. */
+    fun climbPx(): Float = ((camera[0] + camera[1]) / 2f - camStart).coerceAtLeast(0f) * k
 
     /** Aplica a transformação mundo → tela do lado [side] (chame dentro de save/restore). */
     fun applyWorld(canvas: Canvas, side: Int) {

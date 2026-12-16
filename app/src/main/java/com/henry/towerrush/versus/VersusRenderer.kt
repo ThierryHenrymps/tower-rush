@@ -65,7 +65,7 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         resultButtonsActive = false
 
         // cenário da arena escolhida (só ambientação) + contraste extra atrás das torres
-        arenas.drawBackground(canvas, e.arena, w, h, time)
+        arenas.drawBackground(canvas, e.arena, w, h, time, l.climbPx())
         arenas.drawTowerScrim(canvas, e.arena, w, h, l.hudBottom)
         drawSideTints(canvas, l, time)
         e.metrics?.let { m -> platform(canvas, e, m, 0, 0xFF39C6FF.toInt(), time); platform(canvas, e, m, 1, 0xFFFF4F9A.toInt(), time) }
