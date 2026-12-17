@@ -43,7 +43,11 @@ import kotlin.random.Random
  * Coordenadas locais: (0,0) = topo da nuvem sob os pés; a ponta do chapéu fica em ~-400.
  */
 class Wizard {
-    enum class Phase { HIDDEN, MASCOT, PRESENTING, CASTING, RETURNING }
+    /**
+     * [FALLEN]: Duelo 1v1, perdeu uma vida. Sequência própria (ver [fallAndRecover]):
+     * susto → a nuvem se desfaz → queda até o topo da torre → invoca nova nuvem → sobe de volta.
+     */
+    enum class Phase { HIDDEN, MASCOT, PRESENTING, CASTING, RETURNING, FALLEN }
 
     enum class Action {
         FLOAT, DRIFT, LIE_DOWN, SIT, LOOK_AT_PLAYER, LOOK_AROUND, STAFF_FIDDLE, MINI_MAGIC, LAUGH, ARM_WAVE,
@@ -57,7 +61,9 @@ class Wizard {
         /** Atingido por uma maldição: susto + irritação. */
         HURT,
         /** Torre em perigo: tremendo, suando, olhos arregalados. */
-        WORRIED
+        WORRIED,
+        /** De volta à nuvem depois de cair: "ufa!", mão na testa e sorriso aliviado. */
+        RELIEF
     }
 
     var skinColor: String = "red"
@@ -171,6 +177,22 @@ class Wizard {
     private var impactLabel = ""
     private var impactColor = 0xFF00F0FF.toInt()
 
+    // ------------------------------------------------------------ queda e volta (1v1)
+    private var fallT = 0f
+    private var fallStage = 0
+    private var fallFromX = 0f
+    private var fallFromY = 0f
+    private var landX = 0f
+    private var landY = 0f
+    private var riseFromX = 0f
+    private var riseFromY = 0f
+    /** Nuvem antiga: fica onde estava (tela) e se desfaz enquanto o mago cai. */
+    private var oldCloudX = 0f
+    private var oldCloudY = 0f
+    private var onRecovered: (() -> Unit)? = null
+
+    val isRecovering: Boolean get() = phase == Phase.FALLEN
+
     // ------------------------------------------------------------ pose (interpolada)
     private class Pose {
         var bodyDy = 0f; var tilt = 0f; var lie = 0f; var sit = 0f
@@ -183,6 +205,8 @@ class Wizard {
         var bounce = 0f; var wave = 0f; var laugh = 0f; var fiddle = 0f; var kick = 0f; var zzz = 0f
         var lean = 0f; var anger = 0f
         var lid = 0f; var smirk = 0f; var sweat = 0f; var think = 0f; var shiver = 0f
+        /** Pernas se debatendo (queda). */
+        var flail = 0f
 
         fun neutral() {
             bodyDy = 0f; tilt = 0f; lie = 0f; sit = 0f
@@ -195,6 +219,7 @@ class Wizard {
             bounce = 0f; wave = 0f; laugh = 0f; fiddle = 0f; kick = 0f; zzz = 0f
             lean = 0f; anger = 0f
             lid = 0f; smirk = 0f; sweat = 0f; think = 0f; shiver = 0f
+            flail = 0f
         }
 
         fun approach(o: Pose, k: Float) {
@@ -214,6 +239,7 @@ class Wizard {
             lean += (o.lean - lean) * k; anger += (o.anger - anger) * k
             lid += (o.lid - lid) * k; smirk += (o.smirk - smirk) * k; sweat += (o.sweat - sweat) * k
             think += (o.think - think) * k; shiver += (o.shiver - shiver) * k
+            flail += (o.flail - flail) * k
         }
     }
 
@@ -384,6 +410,41 @@ class Wizard {
     /** Torre em perigo: vocalização de tensão. */
     fun expressWorried(duration: Float = 2.4f) = react(Action.WORRIED, duration, Voice.TENSION) {}
 
+    /**
+     * Duelo 1v1: perdeu uma vida. O mago se assusta, a nuvem se desfaz, ele cai até o topo da
+     * própria torre ([landX], [landY] em tela), invoca uma nova nuvem com o cajado e sobe de volta.
+     * [onReady] é chamado quando ele está de novo na nuvem, pronto para continuar.
+     *
+     * Só uma sequência por vez: chamadas durante a queda são ignoradas. Se o mago estiver ocupado
+     * com as cartas (não acontece no fluxo normal), a animação é pulada e [onReady] vem na hora.
+     */
+    fun fallAndRecover(landX: Float, landY: Float, onReady: () -> Unit) {
+        if (phase == Phase.FALLEN) return
+        if (!placed || phase == Phase.HIDDEN || phase == Phase.PRESENTING || phase == Phase.CASTING) {
+            onReady()
+            return
+        }
+        cancelConjure()
+        phase = Phase.FALLEN
+        t = 0f
+        fallT = 0f
+        fallStage = 0
+        fallFromX = x; fallFromY = y
+        oldCloudX = x; oldCloudY = y
+        this.landX = landX; this.landY = landY
+        vx = 0f; vy = 0f
+        onRecovered = onReady
+        queuedVoice = null
+        voice(Voice.SURPRISE)
+        sfx(if (skin == WizardSkin.AQUA) WizardSfx.AQUA_DROPS else WizardSfx.CLOUD_BREAK)
+    }
+
+    /** Topo da torre (tela) onde o mago vai pousar; chamado todo frame durante a queda. */
+    fun updateLanding(x: Float, y: Float) {
+        if (phase != Phase.FALLEN) return
+        landX = x; landY = y
+    }
+
     /** Troca de skin na vitrine: reação de apresentação. */
     fun presentSkin() {
         if (phase == Phase.HIDDEN) return
@@ -477,6 +538,14 @@ class Wizard {
 
     /** Nova partida: cancela qualquer evento pendente, mas o mago continua presente. */
     fun onNewGame() {
+        if (phase == Phase.FALLEN) {
+            // partida acabou/reiniciou no meio da queda: volta para a nuvem sem chamar o callback
+            onRecovered = null
+            phase = Phase.RETURNING
+            t = 0f
+            fallT = 0f
+            vx = 0f; vy = 0f
+        }
         currentCards = emptyList()
         onSpellComplete = null
         spellType = null
@@ -544,6 +613,7 @@ class Wizard {
                 voice(Voice.OFFER)
             }
             Phase.CASTING -> updateCasting(dt)
+            Phase.FALLEN -> updateFall(dt)
             Phase.RETURNING -> {
                 val dist = hypot(x - patrolTarget, y - homeY)
                 if (t > 0.5f && dist < 4f * scale && abs(vy) < 30f * scale) {
@@ -578,7 +648,7 @@ class Wizard {
         updateBlink(dt)
         buildTargetPose()
         // a conjuração é um gesto rápido: a pose acompanha mais depressa
-        pose.approach(target, 1f - exp(-(if (conjureT >= 0f) 24f else 9f) * dt))
+        pose.approach(target, 1f - exp(-(if (conjureT >= 0f || phase == Phase.FALLEN) 24f else 9f) * dt))
         computeGeometry()
         updateEmitters()
         updateParticles()
@@ -713,6 +783,10 @@ class Wizard {
     }
 
     private fun updateMovement(dt: Float) {
+        if (phase == Phase.FALLEN) {
+            moveFallen(dt)
+            return
+        }
         var tx: Float
         var ty: Float
         val ts: Float
@@ -746,8 +820,11 @@ class Wizard {
         vy += ((ty - y) * k - vy * c) * dt
         y += vy * dt
         scale += (ts - scale) * (1f - exp(-4f * dt))
+        secondaryMotion(dt)
+    }
 
-        // chapéu e capa com atraso (movimento secundário)
+    /** Chapéu, capa e nuvem reagem à velocidade com atraso (movimento secundário). */
+    private fun secondaryMotion(dt: Float) {
         val hatTarget = (-vx / scale * 0.012f).coerceIn(-14f, 14f) + sin(clock * 1.7f) * 2.2f
         hatVel += ((hatTarget - hatSway) * 60f - hatVel * 9f) * dt
         hatSway += hatVel * dt
@@ -762,7 +839,7 @@ class Wizard {
             Action.DRIFT -> 1.35f
             Action.LIE_DOWN -> 0.35f
             Action.SIT -> 0.45f
-            Action.CELEBRATE, Action.SURPRISED, Action.SAD, Action.WORRIED -> 0.2f
+            Action.CELEBRATE, Action.SURPRISED, Action.SAD, Action.WORRIED, Action.RELIEF -> 0.2f
             else -> 0f
         }
         val personality = when (skin) { WizardSkin.RED -> 1.25f; WizardSkin.BLUE -> 0.8f; else -> 1f }
@@ -885,6 +962,7 @@ class Wizard {
                     }
                 }
             }
+            Phase.FALLEN -> applyFallPose(o)
             Phase.RETURNING -> {
                 if (action == Action.TAUNT) applyAction(o) else {
                     o.smile = 0.8f; o.lookX = 0f; o.lookY = 0.4f
@@ -981,6 +1059,13 @@ class Wizard {
                 o.sweat = env; o.shiver = env; o.lArm = 0.4f; o.rArm = 1.6f; o.bodyDy = 4f
                 o.lookX = 0f; o.lookY = 0.75f
             }
+            Action.RELIEF -> {
+                // "ufa!": mão na testa, olhos fechados de alívio e um sorrisão
+                val wipe = 1f - smoothstep(0.9f, 1.5f, actionT)
+                o.eyeHappy = 0.85f * env; o.smile = 1f; o.mouthOpen = 0.35f * env; o.brow = 0.25f; o.lid = 0f
+                o.lArm = -1.1f * wipe + 1.95f * (1f - wipe); o.sweat = 0.7f * wipe
+                o.bounce = 0.2f * env; o.glow = 0.9f; o.lookX = 0f; o.lookY = 0.2f
+            }
             Action.SAD -> {
                 o.brow = -1f; o.eyeOpen = 0.62f; o.smile = -0.65f; o.hatDroop = 1f; o.smirk = 0f; o.anger = 0f; o.lid = 0f
                 o.bodyDy = 6f; o.tilt = 3f; o.lArm = 1.75f; o.rArm = 1.3f; o.lookY = 0.7f; o.glow = 0.1f
@@ -1001,6 +1086,323 @@ class Wizard {
         }
     }
 
+    // ================================================================ queda e volta (1v1)
+
+    /** Avança a sequência e dispara sons/partículas na virada de cada etapa. */
+    private fun updateFall(dt: Float) {
+        fallT += dt
+        val ft = fallT
+        val aqua = skin == WizardSkin.AQUA
+        if (fallStage == 0 && ft >= SHOCK_END) {
+            // a nuvem estoura em fiapos e o mago despenca
+            fallStage = 1
+            sfx(WizardSfx.FALL)
+            voice(Voice.HURT)
+            cloudPuffs(oldCloudX, oldCloudY, 16)
+        }
+        if (fallStage == 1 && ft >= FALL_END) {
+            // pousa no topo da torre: poeira nos pés, estrelinhas de tontura
+            fallStage = 2
+            sfx(WizardSfx.LAND)
+            dust(landX, landY, 14)
+            dizzyStars()
+        }
+        if (fallStage == 2 && ft >= LAND_END) {
+            // levanta o cajado e começa a invocar
+            fallStage = 3
+            voice(Voice.EFFORT)
+            sfx(if (aqua) WizardSfx.AQUA_CONJURE else WizardSfx.SPELL)
+        }
+        if (fallStage == 3 && ft >= FORM_END) {
+            // a nuvem nova se completa
+            fallStage = 4
+            sfx(if (aqua) WizardSfx.AQUA_FORM else WizardSfx.CLOUD_FORM)
+            burst(x, y + 30f * scale, 22, 9f * scale)
+            cloudPuffs(x, y, 10)
+        }
+        if (fallStage == 4 && ft >= CONJURE_END) {
+            // sobe de volta para o lugar dele
+            fallStage = 5
+            riseFromX = x; riseFromY = y
+            voice(Voice.APPROVE)
+        }
+        if (ft >= RISE_END) finishRecovery()
+    }
+
+    private fun finishRecovery() {
+        phase = Phase.MASCOT
+        t = 0f
+        fallT = 0f
+        vx = 0f; vy = 0f
+        patrolTarget = x
+        pickAction(Action.RELIEF, 1.8f)
+        sfx(WizardSfx.TWINKLE)
+        burst(x, y - 60f * scale, 10, 5f * scale)
+        val cb = onRecovered
+        onRecovered = null
+        cb?.invoke()
+    }
+
+    /** Posição durante a queda: calculada direto pelo tempo (sem mola), para ser previsível. */
+    private fun moveFallen(dt: Float) {
+        val ft = fallT
+        val ox = x
+        val oy = y
+        val outward = if (fallFromX < landX) -1f else 1f
+        when {
+            ft < SHOCK_END -> {
+                // susto: um pulinho, com a nuvem tremendo embaixo
+                val p = ft / SHOCK_END
+                x = fallFromX + sin(clock * 48f) * 3f * scale * (1f - p)
+                y = fallFromY - sin(p * PI.toFloat()) * 24f * scale
+            }
+            ft < FALL_END -> {
+                // gravidade: começa devagar e acelera; desliza num arco até o topo da torre
+                val p = (ft - SHOCK_END) / (FALL_END - SHOCK_END)
+                x = lerp(fallFromX, landX, smoothstep(0f, 1f, p)) + sin(p * PI.toFloat()) * 22f * scale * outward
+                y = lerp(fallFromY, landY, p * p)
+            }
+            ft < LAND_END -> {
+                // quica uma vez no topo
+                val q = (ft - FALL_END) / (LAND_END - FALL_END)
+                x = landX
+                y = landY - abs(sin(q * PI.toFloat())) * 20f * scale * (1f - q)
+            }
+            ft < CONJURE_END -> {
+                // a nuvem nova cresce sob os pés e o ergue um pouco
+                x = landX
+                y = landY - 46f * scale * easeOutBack(newCloudForm())
+            }
+            else -> {
+                val p = ((ft - CONJURE_END) / (RISE_END - CONJURE_END)).coerceIn(0f, 1f)
+                x = lerp(riseFromX, homeX, smoothstep(0f, 1f, p))
+                y = lerp(riseFromY, homeY, easeOutBack(p))
+            }
+        }
+        vx = (x - ox) / dt
+        vy = (y - oy) / dt
+        scale += (homeScale - scale) * (1f - exp(-4f * dt))
+        secondaryMotion(dt)
+    }
+
+    /** 0..1: quanto a nuvem nova já se formou (1 fora da sequência). */
+    private fun newCloudForm(): Float = when {
+        phase != Phase.FALLEN -> 1f
+        fallT < FORM_START -> 0f
+        else -> ((fallT - FORM_START) / (FORM_END - FORM_START)).coerceIn(0f, 1f)
+    }
+
+    /** 1..0: a nuvem antiga perdendo a forma (0 = sumiu). */
+    private fun oldCloudFade(): Float =
+        if (phase != Phase.FALLEN) 0f else 1f - smoothstep(SHOCK_END - 0.06f, SHOCK_END + 0.34f, fallT)
+
+    private fun applyFallPose(o: Pose) {
+        val ft = fallT
+        o.lid = 0f; o.smirk = 0f; o.anger = 0f
+        when {
+            ft < SHOCK_END -> {
+                // susto: olhos arregalados, boca em "O", braços para cima, olhando a nuvem sumir
+                o.eyeWide = 1.4f; o.brow = 1f; o.mouthO = 1f; o.smile = 0f
+                o.lArm = -2.35f; o.rArm = -0.7f; o.staff = -1f
+                o.bodyDy = -6f; o.tilt = -5f; o.glow = 1f; o.lookX = 0f; o.lookY = 0.95f
+            }
+            ft < FALL_END -> {
+                // caindo: braços e pernas se debatendo, corpo balançando, chapéu desabando
+                o.eyeWide = 1.35f; o.brow = 1f; o.mouthOpen = 0.85f; o.mouthO = 0.5f; o.smile = -0.25f
+                o.lArm = -2.1f + sin(clock * 19f) * 0.7f
+                o.rArm = -0.95f + sin(clock * 16f + 1.3f) * 0.65f
+                o.staff = -0.95f + sin(clock * 12f) * 0.45f
+                o.tilt = sin(clock * 8f) * 13f; o.hatDroop = 0.7f; o.flail = 1f; o.glow = 0.8f
+                o.lookX = 0f; o.lookY = 1f
+            }
+            ft < LAND_END -> {
+                // pouso: amassado, tonto, chapéu caído na cara
+                val q = ((ft - FALL_END) / (LAND_END - FALL_END)).coerceIn(0f, 1f)
+                o.bodyDy = 16f * (1f - q); o.eyeOpen = 0.2f; o.brow = -0.6f; o.smile = -0.35f; o.mouthOpen = 0.3f
+                o.hatDroop = 1f; o.tilt = 7f * (1f - q) + sin(clock * 6f) * 3f
+                o.lArm = 1.55f; o.rArm = 1f; o.staff = -1.25f; o.sweat = 0.8f; o.glow = 0.3f
+            }
+            ft < CONJURE_END -> {
+                // esforço: cajado erguido bem alto, a outra mão aponta para os pés, rosto concentrado
+                val q = ((ft - LAND_END) / (CONJURE_END - LAND_END)).coerceIn(0f, 1f)
+                o.rArm = -1.45f; o.staff = -1.55f; o.lArm = 2.25f; o.palmMagic = 1f
+                o.brow = 0.55f; o.lid = 0.3f; o.eyeWide = 1.05f; o.smile = -0.05f; o.mouthOpen = 0.18f
+                o.glow = 1.7f; o.shiver = 0.4f * (1f - q); o.sweat = 0.55f; o.bodyDy = -4f
+                o.hatDroop = 0.3f * (1f - q); o.lookX = 0f; o.lookY = 0.9f
+            }
+            else -> {
+                // subindo de volta: alegria
+                o.smile = 1f; o.eyeHappy = 0.7f; o.mouthOpen = 0.5f; o.brow = 0.4f
+                o.lArm = -2.45f; o.rArm = -0.85f; o.staff = -1.15f; o.glow = 1.3f
+            }
+        }
+    }
+
+    /** Partículas contínuas de cada etapa da queda. */
+    private fun emitFallParticles() {
+        val ft = fallT
+        val s = scale
+        val aqua = skin == WizardSkin.AQUA
+        when {
+            ft < SHOCK_END -> {
+                // a nuvem perdendo estabilidade: fiapos se soltando das bordas
+                if (Random.nextInt(2) == 0) {
+                    val side = if (Random.nextBoolean()) -1f else 1f
+                    spawnPuff(oldCloudX + side * (70f + Random.nextFloat() * 60f) * s, oldCloudY + (10f + Random.nextFloat() * 40f) * s,
+                        side * (0.8f + Random.nextFloat()) * s, 0.5f * s, CLOUD_BACK, (12f + Random.nextFloat() * 10f) * s)
+                }
+                if (Random.nextInt(3) == 0) emit(oldCloudX + (Random.nextFloat() - 0.5f) * 200f * s, oldCloudY + 30f * s, skin.sparks, 1.8f)
+                if (aqua && Random.nextInt(3) == 0)
+                    spawn(oldCloudX + (Random.nextFloat() - 0.5f) * 180f * s, oldCloudY + 60f * s, 0f, 1.2f * s, skin.sparks, 4)
+            }
+            ft < FALL_END -> {
+                // rastro de fumaça e magia acima do mago
+                if (Random.nextInt(2) == 0)
+                    spawnPuff(x + (Random.nextFloat() - 0.5f) * 60f * s, y - (110f + Random.nextFloat() * 120f) * s,
+                        0f, -0.6f * s, 0xFFEDE7FF.toInt(), (10f + Random.nextFloat() * 10f) * s)
+                if (Random.nextInt(2) == 0) emit(x + (Random.nextFloat() - 0.5f) * 120f * s, y - 160f * s, skin.sparks, 1.4f)
+            }
+            ft in LAND_END..FORM_END -> {
+                // conjuração: partículas convergindo para baixo dos pés + vapor se condensando
+                val cx = x
+                val cy = y + 36f * s
+                repeat(2) {
+                    val a = Random.nextFloat() * 2f * PI.toFloat()
+                    val r = (150f + Random.nextFloat() * 40f) * s
+                    spawn(cx + cos(a) * r, cy + sin(a) * r * 0.45f, -cos(a) * 3.6f * s, -sin(a) * 1.6f * s, skin.sparks, if (aqua && it == 0) 3 else -1)
+                }
+                if (Random.nextInt(3) == 0)
+                    spawnPuff(cx + (Random.nextFloat() - 0.5f) * 160f * s, cy + (Random.nextFloat() - 0.5f) * 30f * s,
+                        0f, -0.2f * s, Color.WHITE, (10f + Random.nextFloat() * 12f) * s)
+                if (Random.nextInt(3) == 0) emit(tipScreenX, tipScreenY, skin.sparks, 2.6f)
+            }
+            ft >= CONJURE_END -> {
+                // subida: brilho escorrendo da nuvem
+                if (Random.nextInt(2) == 0) emit(x + (Random.nextFloat() - 0.5f) * 180f * s, y + 50f * s, skin.sparks, 1.2f)
+            }
+        }
+    }
+
+    /** Fiapos de nuvem espalhando a partir da nuvem centrada em (cx, cy). */
+    private fun cloudPuffs(cx: Float, cy: Float, n: Int) {
+        val s = scale
+        repeat(n) {
+            val a = Random.nextFloat() * 2f * PI.toFloat()
+            val v = (2.2f + Random.nextFloat() * 2.6f) * s
+            spawnPuff(cx + cos(a) * 110f * s, cy + 24f * s + sin(a) * 36f * s, cos(a) * v, sin(a) * v * 0.6f,
+                if (it % 3 == 0) CLOUD_BACK else Color.WHITE, (18f + Random.nextFloat() * 20f) * s)
+        }
+        if (skin == WizardSkin.AQUA) repeat(n / 2) {
+            spawn(cx + (Random.nextFloat() - 0.5f) * 200f * s, cy + 40f * s, (Random.nextFloat() - 0.5f) * 3f * s, -2f * s, skin.sparks, 4)
+        }
+    }
+
+    /** Poeira levantando dos dois lados dos pés. */
+    private fun dust(cx: Float, cy: Float, n: Int) {
+        val s = scale
+        repeat(n) {
+            val side = if (it % 2 == 0) -1f else 1f
+            spawnPuff(cx + side * Random.nextFloat() * 40f * s, cy - 6f * s, side * (2f + Random.nextFloat() * 3.5f) * s,
+                -(0.4f + Random.nextFloat() * 1.2f) * s, 0xFFF4EEE4.toInt(), (12f + Random.nextFloat() * 12f) * s)
+        }
+    }
+
+    /** Estrelinhas de tontura em volta da cabeça. */
+    private fun dizzyStars() {
+        val s = scale
+        for (i in 0 until 6) {
+            val a = i * (PI.toFloat() / 3f)
+            spawn(headScreenX + cos(a) * 70f * s, headScreenY - 40f * s + sin(a) * 22f * s, -sin(a) * 1.8f * s, cos(a) * 0.6f * s - 0.4f * s,
+                STAR_COLORS, 0)
+        }
+    }
+
+    private fun spawnPuff(cx: Float, cy: Float, vx0: Float, vy0: Float, color: Int, size: Float) {
+        for (i in 0 until pCount) {
+            if (plife[i] > 0f) continue
+            px[i] = cx; py[i] = cy; pvx[i] = vx0; pvy[i] = vy0
+            plife[i] = 0.55f + Random.nextFloat() * 0.35f
+            psize[i] = size
+            pcol[i] = color
+            pshape[i] = 5
+            return
+        }
+    }
+
+    /** Círculo de runas sob os pés enquanto a nuvem nova é invocada. */
+    private fun drawSummonRing(canvas: Canvas) {
+        if (phase != Phase.FALLEN) return
+        val a = smoothstep(LAND_END, LAND_END + 0.25f, fallT) * (1f - smoothstep(FORM_END, CONJURE_END + 0.12f, fallT))
+        if (a <= 0.01f) return
+        val r = 110f + 50f * smoothstep(LAND_END, FORM_END, fallT)
+        canvas.save()
+        canvas.translate(0f, 38f)
+        canvas.scale(1f, 0.32f)
+        softGlow(canvas, 0f, 0f, r * 1.3f, skin.glow, (160 * a).toInt())
+        stroke.shader = null
+        stroke.color = withAlpha(skin.sparks[0], (235 * a).toInt())
+        stroke.strokeWidth = 7f
+        canvas.drawCircle(0f, 0f, r, stroke)
+        stroke.color = withAlpha(skin.sparks[1 % skin.sparks.size], (210 * a).toInt())
+        stroke.strokeWidth = 5f
+        val rot = clock * 2.4f
+        for (i in 0 until 12) {
+            val ang = rot + i * (PI.toFloat() / 6f)
+            canvas.drawLine(cos(ang) * (r - 24f), sin(ang) * (r - 24f), cos(ang) * (r - 8f), sin(ang) * (r - 8f), stroke)
+        }
+        stroke.strokeWidth = 3.5f
+        canvas.drawCircle(0f, 0f, r * 0.6f, stroke)
+        canvas.restore()
+    }
+
+    /**
+     * Desenha a nuvem (parte de trás ou da frente). Fora da queda é a nuvem normal; na queda,
+     * a nuvem antiga treme e se desfaz no lugar onde estava, e a nova nasce pequena sob os pés.
+     */
+    private fun drawCloudLayer(canvas: Canvas, front: Boolean) {
+        val ps = pose
+        if (phase != Phase.FALLEN) {
+            canvas.save()
+            canvas.translate(0f, bob * 0.55f)
+            canvas.scale(1f + 0.45f * ps.lie - cloudSquash, 1f + cloudSquash)
+            if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
+            canvas.restore()
+            return
+        }
+        val fade = oldCloudFade()
+        if (fade > 0.01f) {
+            val shake = if (fallT < SHOCK_END) sin(clock * 55f) * 8f * (fallT / SHOCK_END) else 0f
+            val grow = 1f + 0.4f * (1f - fade)
+            canvas.save()
+            canvas.translate((oldCloudX - x) / scale + shake, (oldCloudY - y) / scale + 22f * (1f - fade))
+            canvas.scale(grow, grow * (0.7f + 0.3f * fade))
+            canvas.saveLayerAlpha(-230f, -120f, 230f, 200f, (255 * fade).toInt())
+            if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
+            canvas.restore()
+            canvas.restore()
+        }
+        val form = newCloudForm()
+        if (form > 0.01f) {
+            val sc = 0.15f + 0.85f * easeOutBack(form)
+            canvas.save()
+            canvas.translate(0f, 10f * (1f - form))
+            canvas.scale(sc, sc)
+            canvas.saveLayerAlpha(-230f, -120f, 230f, 200f, (255 * smoothstep(0f, 0.35f, form)).toInt())
+            if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
+            canvas.restore()
+            canvas.restore()
+        }
+    }
+
+    private fun lerp(a: Float, b: Float, k: Float): Float = a + (b - a) * k
+
+    private fun easeOutBack(p: Float): Float {
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val q = p - 1f
+        return 1f + c3 * q * q * q + c1 * q * q
+    }
+
     private fun staffLen(): Float = when (skin) { WizardSkin.RED -> 118f; WizardSkin.BLUE -> 168f; else -> 150f }
     private fun staffBack(): Float = when (skin) { WizardSkin.RED -> 34f; WizardSkin.BLUE -> 92f; else -> 70f }
 
@@ -1009,6 +1411,7 @@ class Wizard {
         bob = sin(clock * 2.2f) * 7f
         jump = abs(sin(clock * 8.5f)) * 26f * ps.bounce + abs(sin(clock * 15f)) * 6f * ps.laugh
         if (ps.lie > 0.3f) bob *= 1f - ps.lie
+        if (phase == Phase.FALLEN && fallT < CONJURE_END) bob = 0f
 
         lArmAng = ps.lArm + sin(clock * 9f) * 0.38f * ps.wave + sin(clock * 1.3f) * 0.04f
         rArmAng = ps.rArm + sin(clock * 5f + 1f) * 0.22f * ps.fiddle + sin(clock * 1.1f) * 0.03f
@@ -1042,6 +1445,7 @@ class Wizard {
     }
 
     private fun updateEmitters() {
+        if (phase == Phase.FALLEN) emitFallParticles()
         val colors = skin.sparks
         val idleRate = if (auraBoost > 0.5f) 9 else 18
         if (phase == Phase.MASCOT && Random.nextInt(idleRate) == 0) {
@@ -1132,9 +1536,11 @@ class Wizard {
             pvy[i] = when (pshape[i]) {
                 2, 3 -> pvy[i] * 0.985f - 0.01f * scale          // brasas e bolhas sobem
                 4 -> pvy[i] * 0.99f + 0.09f * scale              // gotas caem
+                5 -> pvy[i] * 0.92f - 0.02f * scale              // fiapos de nuvem freiam e sobem devagar
                 else -> pvy[i] * 0.96f + 0.04f * scale
             }
             if (pshape[i] == 3) px[i] += sin(clock * 5f + i) * 0.6f * scale
+            if (pshape[i] == 5) pvx[i] *= 0.95f
             plife[i] -= 0.016f
         }
     }
@@ -1162,11 +1568,8 @@ class Wizard {
         val auraA = ((40f + 140f * auraBoost) * pulse + 50f * (ps.glow - 0.35f).coerceAtLeast(0f)).toInt().coerceIn(0, 200)
         softGlow(canvas, 0f, -190f, 250f + 40f * auraBoost, skin.glow, auraA)
 
-        canvas.save()
-        canvas.translate(0f, bob * 0.55f)
-        canvas.scale(1f + 0.45f * ps.lie - cloudSquash, 1f + cloudSquash)
-        drawCloudBack(canvas)
-        canvas.restore()
+        drawSummonRing(canvas)
+        drawCloudLayer(canvas, front = false)
 
         if (ps.anger > 0.05f) {
             val pulseA = 0.7f + 0.3f * sin(clock * 9f)
@@ -1179,11 +1582,7 @@ class Wizard {
         drawBody(canvas)
         canvas.restore()
 
-        canvas.save()
-        canvas.translate(0f, bob * 0.55f)
-        canvas.scale(1f + 0.45f * ps.lie - cloudSquash, 1f + cloudSquash)
-        drawCloudFront(canvas)
-        canvas.restore()
+        drawCloudLayer(canvas, front = true)
         if (ps.sit > 0.25f) {
             canvas.save()
             canvas.concat(localBodyMatrix())
@@ -1353,9 +1752,11 @@ class Wizard {
 
         val legK = 1f - 0.75f * ps.sit
         for (side in intArrayOf(-1, 1)) {
-            val cx = side * 28f
+            // na queda as pernas se debatem: abrem, encolhem e esticam fora de fase
+            val kick = sin(clock * 17f + side * 1.9f) * ps.flail
+            val cx = side * (28f + 8f * ps.flail) + kick * 7f
             val top = -50f
-            val len = 36f * legK
+            val len = 36f * legK + kick * 11f
             drawSock(canvas, cx, top, len, 255)
             if (ps.sit < 0.6f) drawShoe(canvas, cx, top + len + 6f, side.toFloat(), 1f - smoothstep(0.3f, 0.6f, ps.sit))
         }
@@ -3026,6 +3427,16 @@ class Wizard {
                     fill.color = withAlpha(Color.WHITE, (al * 0.8f).toInt())
                     canvas.drawCircle(px[i] - r * 0.3f, py[i] - r * 0.1f, r * 0.28f, fill)
                 }
+                5 -> {
+                    // fiapo de nuvem/poeira: cresce enquanto some, com contorno suave
+                    val r = psize[i] * (1.3f - 0.5f * l.coerceIn(0f, 1f))
+                    fill.color = c
+                    canvas.drawCircle(px[i], py[i], r, fill)
+                    stroke.shader = null
+                    stroke.color = withAlpha(CLOUD_INK, (al * 0.3f).toInt())
+                    stroke.strokeWidth = 2.5f * scale
+                    canvas.drawCircle(px[i], py[i], r, stroke)
+                }
                 else -> { fill.color = c; canvas.drawCircle(px[i], py[i], psize[i] * 0.35f * l, fill) }
             }
         }
@@ -3177,6 +3588,16 @@ class Wizard {
         const val LAUNCH_AT = 1.1f
         const val IMPACT_AT = 1.75f
         const val RETURN_AT = 2.15f
+
+        /** Perdeu uma vida (1v1): fim de cada etapa da sequência, em segundos. */
+        const val SHOCK_END = 0.34f
+        const val FALL_END = 0.86f
+        const val LAND_END = 1.18f
+        const val FORM_START = 1.3f
+        const val FORM_END = 1.95f
+        const val CONJURE_END = 2.05f
+        const val RISE_END = 2.55f
+        val STAR_COLORS = intArrayOf(0xFFFFE27A.toInt(), 0xFFFFF4C2.toInt(), 0xFFFFC94D.toInt())
 
         const val CLOUD_INK = 0xFF7563B3.toInt()
         const val CLOUD_BACK = 0xFFE6DCFF.toInt()

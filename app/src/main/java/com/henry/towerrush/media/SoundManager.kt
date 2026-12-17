@@ -27,7 +27,13 @@ enum class WizardSfx(val resId: Int, val volume: Float, val cooldownMs: Long, va
     AQUA_CONJURE(R.raw.aqua_conjure, 0.55f, 120L, true),
     AQUA_FLOW(R.raw.aqua_flow, 0.45f, 120L, true),
     AQUA_FORM(R.raw.aqua_form, 0.6f, 120L, true),
-    AQUA_DROPS(R.raw.aqua_drops, 0.4f, 120L, true)
+    AQUA_DROPS(R.raw.aqua_drops, 0.4f, 120L, true),
+
+    /** Duelo 1v1, perdeu uma vida: nuvem se desfaz → queda → pouso → nova nuvem. */
+    CLOUD_BREAK(R.raw.wiz_cloud_break, 0.55f, 250L, true),
+    FALL(R.raw.wiz_fall, 0.45f, 250L, true),
+    LAND(R.raw.wiz_land, 0.7f, 250L, true),
+    CLOUD_FORM(R.raw.wiz_cloud_form, 0.6f, 250L, true)
 }
 
 /**

@@ -56,6 +56,11 @@ class Builder(val isPlayer: Boolean) {
 
     /** Construção pausada enquanto o próprio mago apresenta cartas. */
     var paused = false
+    /**
+     * Perdeu uma chance e o mago está caindo / invocando uma nova nuvem: nenhum bloco novo
+     * entra até ele voltar (ver [beginRecovery] e [endRecovery]). Não muda corações nem regras.
+     */
+    var recovering = false; private set
 
     // ------------------------------------------------------------ maldições recebidas
     var shrinkLeft = 0; private set
@@ -114,6 +119,7 @@ class Builder(val isPlayer: Boolean) {
         hearts = VersusRules.HEARTS
         height = 0; perfects = 0; perfectStreak = 0; appearances = 0
         paused = false
+        recovering = false
         shrinkLeft = 0; turboT = 0f; wobbleT = 0f; fogT = 0f
         heartLostAtMs = 0L; curseHitAtMs = 0L; lastCurse = null; lastOutcome = null
         lastCutRatio = 0f; lastPlaced = null; events = 0
@@ -158,7 +164,7 @@ class Builder(val isPlayer: Boolean) {
                 wobbleNext = 0.45f + Random.nextFloat() * 0.85f
             }
         }
-        if (paused || isOut) return
+        if (paused || isOut || recovering) return
         val b = moving
         if (b == null) {
             if (respawnT > 0f) {
@@ -179,7 +185,7 @@ class Builder(val isPlayer: Boolean) {
 
     /** Tenta encaixar o bloco atual (toque do jogador ou decisão do bot). */
     fun place(): Outcome? {
-        if (paused || isOut) return null
+        if (paused || isOut || recovering) return null
         val cur = moving ?: return null
         val top = tower.getTopBlock() ?: return null
         val tolerance = 8f * m.unit
@@ -241,7 +247,20 @@ class Builder(val isPlayer: Boolean) {
 
     /** Depois de um encaixe: novo bloco, a menos que o mago vá aparecer. */
     fun continueAfterPlacement() {
-        if (!isOut && !paused && moving == null && respawnT <= 0f) spawn()
+        if (!isOut && !paused && !recovering && moving == null && respawnT <= 0f) spawn()
+    }
+
+    /** Início da sequência de queda do mago: segura o próximo bloco. */
+    fun beginRecovery() {
+        recovering = true
+        respawnT = 0f
+        moving = null
+    }
+
+    /** O mago voltou para a nuvem: a partida segue com um bloco novo (se ainda estiver rolando). */
+    fun endRecovery(running: Boolean) {
+        recovering = false
+        if (running && !paused && !isOut && moving == null) spawn()
     }
 
     fun pauseForWizard() {
@@ -252,7 +271,7 @@ class Builder(val isPlayer: Boolean) {
 
     fun resume() {
         paused = false
-        if (moving == null && !isOut) spawn()
+        if (moving == null && !isOut && !recovering) spawn()
     }
 
     fun applyCurse(c: VersusCurse) {

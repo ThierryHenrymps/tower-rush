@@ -23,11 +23,19 @@ class VersusLayout {
 
     var hudTop = 0f; private set
     var hudBottom = 0f; private set
-    /** Pés dos magos (linha da nuvem) e escala dos magos. */
+    /**
+     * Faixa "de vitrine" logo abaixo do HUD: onde os magos ficam na tela de resultado e de onde
+     * o mago do bot escolhe as cartas. [wizardFeetY] = pés nessa faixa, [stripScale] = escala nela.
+     */
     var wizardFeetY = 0f; private set
+    var stripScale = 1f; private set
+    /** Escala dos magos durante a batalha (maiores que na faixa: eles flutuam sobre as torres). */
     var wizardScale = 1f; private set
+    /** Área das torres (a câmera de cada lado enquadra o mundo dentro dela). */
     var areaTop = 0f; private set
     var areaBottom = 0f; private set
+    /** Topo de referência dos painéis de cartas (mesma posição de antes da câmera nova). */
+    var panelTop = 0f; private set
 
     /** Escala mundo → tela das torres. */
     var k = 0.5f; private set
@@ -35,6 +43,13 @@ class VersusLayout {
     private var windowTop = 0f
     private var anchorY = 0f
     private var camMin = 0f
+    /** Quanto (mundo) o bloco em movimento sobe acima do topo da torre, no ponto mais alto do trajeto. */
+    private var riseAbove = 0f
+    /** Espaço (px de tela) que o mago ocupa acima e abaixo da linha dos pés. */
+    private var wizardAbovePx = 0f
+    private var wizardBelowPx = 0f
+    /** Pés do mago no ponto mais alto permitido (cabeça logo abaixo do HUD). */
+    private var battleFeetMin = 0f
 
     val camera = FloatArray(2)
 
@@ -42,6 +57,15 @@ class VersusLayout {
     fun sideLeft(side: Int): Float = if (side == 0) 0f else width / 2f
     fun sideRight(side: Int): Float = if (side == 0) width / 2f else width
 
+    /**
+     * Enquadramento do duelo.
+     *
+     * A escala das torres ([k]) é limitada pela LARGURA: o bloco em movimento percorre toda a
+     * faixa (m.left..m.right) e precisa caber inteiro na metade da tela. Na altura sobrava muito
+     * espaço vazio, então ele agora é usado pelos magos: cada um flutua, maior, logo acima do
+     * trajeto do bloco da própria torre e sobe junto com ela (ver [wizardFeetAbove]).
+     * A câmera de cada torre reserva esse espaço ([anchorY]), então mago e bloco nunca se cobrem.
+     */
     fun update(
         w: Float, h: Float, ui: Float, sTop: Float, sBottom: Float, sLeft: Float, sRight: Float,
         worldScale: Float, m: WorldMetrics
@@ -50,9 +74,19 @@ class VersusLayout {
         safeTop = sTop; safeBottom = sBottom; safeLeft = sLeft; safeRight = sRight
         hudTop = safeTop + 14f * u
         hudBottom = hudTop + 168f * u
-        wizardScale = min(worldScale * 0.42f, (w / 2f) / 900f)
-        wizardFeetY = hudBottom + 30f * u + 372f * wizardScale
-        areaTop = wizardFeetY + 40f * wizardScale
+
+        // faixa abaixo do HUD (resultado / cartas do bot): mesma medida de antes
+        stripScale = min(worldScale * 0.42f, (w / 2f) / 900f)
+        wizardFeetY = hudBottom + 30f * u + 372f * stripScale
+        panelTop = wizardFeetY + 40f * stripScale
+
+        // magos de batalha ~45% maiores, sem passar de 1/3 da metade da tela
+        wizardScale = min(worldScale * 0.6f, (w / 2f) / 640f)
+        wizardAbovePx = WIZARD_ABOVE * wizardScale + 12f * u
+        wizardBelowPx = WIZARD_BELOW * wizardScale + 24f * u
+        battleFeetMin = hudBottom + wizardAbovePx
+
+        areaTop = hudBottom + 10f * u
         areaBottom = h - safeBottom - 10f * u
 
         // extensão horizontal (na tela do mundo) da faixa de movimento dos blocos
@@ -66,26 +100,39 @@ class VersusLayout {
         val kx = (half - 26f * u) / (maxX - minX)
 
         // acima do topo: bloco em movimento no ponto mais alto do trajeto
-        val riseAbove = m.blockHeight + (m.right - IsoProjection.xRef) * uy + 16f * u
+        riseAbove = m.blockHeight + (m.right - IsoProjection.xRef) * uy + 16f * u
         // abaixo da base: ponta esquerda + profundidade
         // + espaço para a plataforma mágica sob a torre
         val belowBase = m.blockHeight + (IsoProjection.xRef - m.left) * uy + depth * uy + 70f * u / 0.5f
         val minWindow = riseAbove + 4f * m.blockHeight + belowBase
         val areaH = (areaBottom - areaTop).coerceAtLeast(1f)
-        k = min(kx, areaH / minWindow)
+        // o mago (em px de tela, não escala com o mundo) precisa caber acima do trajeto do bloco
+        val headroomPx = wizardAbovePx + wizardBelowPx
+        k = min(kx, ((areaH - headroomPx) / minWindow).coerceAtLeast(0.05f))
 
         val windowH = areaH / k
-        // a base começa encostada no fim da área; depois o topo fica preso no "anchor"
         windowTop = 0f
-        // o topo da torre fica preso a ~42% da área (o bloco em movimento sobe a diagonal acima dele)
-        anchorY = maxOf(riseAbove, windowH * 0.42f)
+        // o topo da torre para logo abaixo do espaço do mago + trajeto do bloco
+        anchorY = riseAbove + headroomPx / k
         // cam mínima: base no fundo da janela
         camMin = (windowH - belowBase) - m.baseY
-        // com cam = camMin a base fica no fundo; o topo sobe até anchor antes da câmera andar
     }
+
+    /**
+     * Linha dos pés do mago do lado [side] quando o topo da torre está em [topY] (mundo):
+     * logo acima do ponto mais alto do bloco em movimento, nunca invadindo o HUD.
+     */
+    fun wizardFeetAbove(side: Int, topY: Float): Float =
+        maxOf(battleFeetMin, worldToScreenY(side, topY - riseAbove) - wizardBelowPx)
 
     /** Câmera alvo (mundo) para que o topo [topY] não suba além do ponto de ancoragem. */
     fun cameraTarget(topY: Float): Float = maxOf(camMin, anchorY - topY + windowTop)
+
+    private companion object {
+        /** Altura do mago acima dos pés (chapéu incluído) e da nuvem abaixo deles, em unidades do mago. */
+        const val WIZARD_ABOVE = 385f
+        const val WIZARD_BELOW = 80f
+    }
 
     fun followCamera(side: Int, topY: Float) {
         val target = cameraTarget(topY)

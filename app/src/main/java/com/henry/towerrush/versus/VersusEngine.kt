@@ -63,6 +63,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
     private var lookSwapT = 0f
     private var lookAtRival = true
     private val seenEvents = IntArray(2)
+    /** Tempo (s) desde que cada lado começou a queda; trava de segurança caso o mago não volte. */
+    private val recoveryT = FloatArray(2)
 
     fun setMetrics(m: WorldMetrics) { metrics = m }
 
@@ -88,6 +90,7 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         playerEvent = null; botEvent = null
         reactions.clear()
         seenEvents[0] = 0; seenEvents[1] = 0
+        recoveryT[0] = 0f; recoveryT[1] = 0f
         playerWon = false; reward = 0
         phase = Phase.COUNTDOWN
         phaseT = 0f
@@ -114,6 +117,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
             Phase.PLAYING -> {
                 updateBot(dt)
                 updateEvents(dt)
+                updateRecovery(player, 0, dt)
+                updateRecovery(bot, 1, dt)
                 checkReactions(player, bot, 0)
                 checkReactions(bot, player, 1)
                 if (player.isOut || bot.isOut) finish()
@@ -155,9 +160,44 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
 
     private fun afterPlacement(b: Builder, o: Builder.Outcome) {
         onPlaced?.invoke(b, o)
-        if (o == Builder.Outcome.MISS) return
+        if (o == Builder.Outcome.MISS) {
+            // perdeu uma chance (o escudo/segunda chance viram SAVED e não chegam aqui);
+            // a última chance encerra a partida em finish(), sem sequência de volta
+            if (!b.isOut) startRecovery(b)
+            return
+        }
         if (VersusRules.shouldSummon(b.height)) summon(b) else b.continueAfterPlacement()
     }
+
+    // ================================================================ perdeu uma vida: queda e volta
+
+    /**
+     * O mago cai da nuvem, pousa no topo da própria torre, invoca uma nova nuvem e volta.
+     * Enquanto isso o Builder segura o próximo bloco (corações e regras não mudam).
+     * Cada lado tem a sua sequência, independente do outro.
+     */
+    private fun startRecovery(b: Builder) {
+        if (b.recovering) return
+        b.beginRecovery()
+        recoveryT[sideOf(b)] = 0f
+        topScreen(b, pts)
+        wizardOf(b).fallAndRecover(pts[0], pts[1]) { endRecovery(b) }
+    }
+
+    private fun endRecovery(b: Builder) {
+        if (!b.recovering) return
+        b.endRecovery(phase == Phase.PLAYING)
+        // última chance: depois do alívio, a tensão
+        if (b.hearts == 1 && phase == Phase.PLAYING) later(1.3f) { wizardOf(b).expressWorried(2.6f) }
+    }
+
+    private fun updateRecovery(b: Builder, side: Int, dt: Float) {
+        if (!b.recovering) return
+        recoveryT[side] += dt
+        if (recoveryT[side] > RECOVERY_TIMEOUT) endRecovery(b)
+    }
+
+    private fun sideOf(b: Builder) = if (b === player) 0 else 1
 
     /** Reações dos magos aos acontecimentos de cada torre. */
     private fun checkReactions(me: Builder, rival: Builder, idx: Int) {
@@ -179,10 +219,8 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
             Builder.Outcome.SAVED -> mine.celebrate()
             Builder.Outcome.MISS -> {
                 if (me.isOut) return
-                mine.expressAngry(2.2f)
+                // o mago de quem errou está caindo (ver startRecovery); o rival tira sarro
                 later(0.35f) { theirs.taunt() }
-                // última chance: a torre está por um fio
-                if (me.hearts == 1) later(2.4f) { mine.expressWorried(2.6f) }
             }
             null -> {}
         }
@@ -351,19 +389,34 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
     private fun placeWizards(dt: Float) {
         val l = layout
         if (l.width <= 0f) return
-        val s = l.wizardScale
-        val feet = l.wizardFeetY
-        // cada mago passeia só na sua metade, sem cruzar o centro
-        val pLo = l.safeLeft + 160f * s
-        val pHi = l.width / 2f - 175f * s
-        playerWizard.setHome(pHi, feet, s, (pHi - pLo).coerceAtLeast(0f), 0f)
-        val bLo = l.width / 2f + 175f * s
-        val bHi = l.width - l.safeRight - 160f * s
-        botWizard.setHome(bLo, feet, s, 0f, (bHi - bLo).coerceAtLeast(0f))
+        if (phase == Phase.FINISHED) {
+            // resultado: os dois voltam para a faixa abaixo do HUD, cada um na sua metade
+            val s = l.stripScale
+            val feet = l.wizardFeetY
+            val pLo = l.safeLeft + 160f * s
+            val pHi = l.width / 2f - 175f * s
+            playerWizard.setHome(pHi, feet, s, (pHi - pLo).coerceAtLeast(0f), 0f)
+            val bLo = l.width / 2f + 175f * s
+            val bHi = l.width - l.safeRight - 160f * s
+            botWizard.setHome(bLo, feet, s, 0f, (bHi - bLo).coerceAtLeast(0f))
+        } else {
+            // batalha: cada mago flutua sobre a própria torre, perto do centro, encarando o rival,
+            // e sobe junto com ela (a câmera reserva esse espaço acima do trajeto do bloco)
+            val s = l.wizardScale
+            val inner = l.width / 2f - 22f * l.u - 170f * s
+            val room = 110f * s
+            playerWizard.setHome(inner, feetOver(player, 0), s, room, 0f)
+            botWizard.setHome(l.width - inner, feetOver(bot, 1), s, 0f, room)
+        }
 
-        // palcos: o do jogador fica acima do painel de cartas; o do bot, sobre a própria torre
-        playerWizard.setStage(l.width * 0.27f, cardsTop() - 18f * l.u, s * 1.35f)
-        botWizard.setStage(l.width * 0.75f, feet + 40f * s, s * 1.2f)
+        // palcos das cartas: mesmas posições e tamanhos de antes
+        val ss = l.stripScale
+        playerWizard.setStage(l.width * 0.27f, cardsTop() - 18f * l.u, ss * 1.35f)
+        botWizard.setStage(l.width * 0.75f, l.wizardFeetY + 40f * ss, ss * 1.2f)
+
+        // quem está caindo acompanha o topo da própria torre (a câmera pode se mover)
+        if (playerWizard.isRecovering) { topScreen(player, pts); playerWizard.updateLanding(pts[0], pts[1]) }
+        if (botWizard.isRecovering) { topScreen(bot, pts); botWizard.updateLanding(pts[0], pts[1]) }
 
         // olhares: alternam entre o rival e o próprio bloco
         lookSwapT -= dt
@@ -373,6 +426,12 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         }
         aim(playerWizard, botWizard, player, 0)
         aim(botWizard, playerWizard, bot, 1)
+    }
+
+    /** Pés do mago do lado [side]: acima do trajeto do bloco da torre de [b]. */
+    private fun feetOver(b: Builder, side: Int): Float {
+        val top = b.tower.getTopBlock() ?: return layout.wizardFeetAbove(side, metrics?.baseY ?: 0f)
+        return layout.wizardFeetAbove(side, top.y)
     }
 
     private fun aim(me: Wizard, rival: Wizard, b: Builder, side: Int) {
@@ -385,11 +444,13 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
     }
 
     /** Topo do painel de cartas do jogador (tela). */
-    fun cardsTop(): Float = layout.areaTop + (layout.areaBottom - layout.areaTop) * 0.22f
+    fun cardsTop(): Float = layout.panelTop + (layout.areaBottom - layout.panelTop) * 0.22f
 
 
     companion object {
         const val COUNTDOWN_SECONDS = 2.6f
+        /** Segurança: se a sequência de volta não terminar nesse tempo, o jogo segue mesmo assim. */
+        const val RECOVERY_TIMEOUT = 4.5f
         /** Paleta do rival: magenta/coral, para as torres nunca se confundirem. */
         val RIVAL_COLORS = listOf(
             0xFFE0457B.toInt(), 0xFFFF7A59.toInt(), 0xFFB23A9A.toInt(), 0xFFFF9EC4.toInt(), 0xFF7E3FD0.toInt()
