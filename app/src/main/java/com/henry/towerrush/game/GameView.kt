@@ -13,6 +13,7 @@ import com.henry.towerrush.ads.AdMobManager
 import com.henry.towerrush.BuildConfig
 import com.henry.towerrush.arena.Arena
 import com.henry.towerrush.cosmetics.CosmeticCatalog
+import com.henry.towerrush.cosmetics.CosmeticItem
 import com.henry.towerrush.cosmetics.CosmeticTier
 import com.henry.towerrush.cosmetics.CosmeticsManager
 import com.henry.towerrush.cosmetics.EntitlementStore
@@ -25,6 +26,7 @@ import com.henry.towerrush.entities.Block
 import com.henry.towerrush.entities.IsoProjection
 import com.henry.towerrush.entities.Tower
 import com.henry.towerrush.entities.Wizard
+import com.henry.towerrush.entities.CloudStyle
 import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.media.SoundManager
 import com.henry.towerrush.media.WizardSfx
@@ -368,7 +370,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         // cosméticos do passe (nuvem e aura) no mago do jogador, em todos os modos
         val cloud = cosmetics.equippedCloud
         val aura = cosmetics.equippedAura
-        engine.wizard.cloudStyle = cloud; engine.wizard.auraStyle = aura
+        // (na aba Nuvens, o mago grande mostra a nuvem em prévia, sem equipar)
+        val previewing = engine.state == GameState.WIZARD_SKIN && skinScreen.tab == WizardSkinScreen.Tab.CLOUDS
+        engine.wizard.cloudStyle = if (previewing) CloudStyle.of(cloudPreview.styleId) else cloud
+        engine.wizard.auraStyle = aura
         versus.playerWizard.cloudStyle = cloud; versus.playerWizard.auraStyle = aura
         soundManager.update()
         waterFx.update()
@@ -640,11 +645,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.WIZARD_SKIN -> {
                 val t = frameTime / 1000f
                 val skin = WizardSkin.of(skinPreviewId)
-                skinScreen.drawBackdrop(canvas, skin, t)
+                skinScreen.drawBackdrop(canvas, skin, cloudPreview, t)
                 drawSkinDemo(canvas)
                 waterFx.draw(canvas)
                 wizard.draw(canvas)
-                skinScreen.drawForeground(canvas, skin, WizardSkin.of(cosmetics.equippedWizardId), t, ::skinStatus)
+                skinScreen.drawForeground(canvas, skin, WizardSkin.of(cosmetics.equippedWizardId), t, ::skinStatus, cloudPreview, ::cloudState)
             }
             GameState.VERSUS_MAP -> {
                 val t = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
@@ -918,6 +923,37 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
      */
     /** Mago mostrado na vitrine (prévia); só vira o equipado ao tocar em EQUIPAR. */
     private var skinPreviewId = "purple"
+    /** Nuvem mostrada na aba Nuvens (prévia); só vira a equipada ao tocar em EQUIPAR. */
+    @Volatile private var cloudPreview = CosmeticCatalog.CLOUD_CLASSIC
+
+    private fun cloudState(item: CosmeticItem): WizardSkinScreen.CloudState = when {
+        !cosmetics.isUnlocked(item) -> WizardSkinScreen.CloudState.LOCKED
+        cosmetics.isEquipped(item) -> WizardSkinScreen.CloudState.EQUIPPED
+        else -> WizardSkinScreen.CloudState.AVAILABLE
+    }
+
+    private fun handleCloudTouch(x: Float, y: Float, t: Float) {
+        val sc = skinScreen
+        if (sc.doneBounds.contains(x, y)) {
+            when (sc.cloudAction(cloudState(cloudPreview))) {
+                WizardSkinScreen.MainAction.DONE -> engine.state = GameState.START
+                WizardSkinScreen.MainAction.EQUIP -> if (cosmetics.equipCloud(cloudPreview)) {
+                    engine.wizard.mountFx()
+                    engine.wizard.celebrate()
+                    soundManager.playWizard(WizardSfx.GRANT)
+                    sc.onSelected(t)
+                }
+                else -> openBattlePass(0, cloudPreview.passLevel)
+            }
+            return
+        }
+        val i = sc.cloudBounds.indexOfFirst { it.contains(x, y) }
+        if (i >= 0 && sc.clouds[i] != cloudPreview) {
+            cloudPreview = sc.clouds[i]
+            soundManager.playWizard(WizardSfx.POP)
+            sc.onSelected(t)
+        }
+    }
 
     private fun skinStatus(skin: WizardSkin): WizardSkinScreen.Status {
         val item = CosmeticCatalog.wizard(skin.id) ?: return WizardSkinScreen.Status(true, false, false, null)
@@ -938,6 +974,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun openSkinScreen() {
         skinPreviewId = cosmetics.equippedWizardId
+        cloudPreview = cosmetics.equippedCloudItem
+        skinScreen.open()
         skinDemo = null
         engine.state = GameState.WIZARD_SKIN
     }
@@ -950,8 +988,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val sc = skinScreen
         val t = frameTime / 1000f
         val preview = WizardSkin.of(skinPreviewId)
+        val tabHit = sc.tabBounds.indexOfFirst { it.contains(x, y) }
         when {
             sc.closeBounds.contains(x, y) -> engine.state = GameState.START
+            tabHit >= 0 -> {
+                val next = WizardSkinScreen.Tab.values()[tabHit]
+                if (next != sc.tab) {
+                    if (next == WizardSkinScreen.Tab.CLOUDS) cloudPreview = cosmetics.equippedCloudItem
+                    sc.select(next)
+                    soundManager.playWizard(WizardSfx.POP)
+                }
+            }
+            sc.tab == WizardSkinScreen.Tab.CLOUDS && !sc.magicBounds.contains(x, y) -> handleCloudTouch(x, y, t)
             sc.doneBounds.contains(x, y) -> {
                 when (sc.mainAction(preview, WizardSkin.of(cosmetics.equippedWizardId), skinStatus(preview))) {
                     WizardSkinScreen.MainAction.DONE -> engine.state = GameState.START

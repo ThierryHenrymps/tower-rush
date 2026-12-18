@@ -84,10 +84,16 @@ class Wizard {
     var cloudStyle: CloudStyle = CloudStyle.CLASSIC
         set(value) {
             if (field != value) {
+                swapFrom = field
                 field = value
-                if (phase != Phase.HIDDEN) mountFx()
+                if (phase != Phase.HIDDEN) { swapT = 0f; mountFx() }
             }
         }
+    /** Troca de nuvem (só visual): a antiga encolhe e a nova cresce no lugar. -1 = inativa. */
+    private var swapT = -1f
+    private var swapFrom = CloudStyle.CLASSIC
+    /** Nuvem a desenhar agora (a antiga, no começo da troca). */
+    private val shownCloud: CloudStyle get() = if (swapT in 0f..CLOUD_SWAP_HALF) swapFrom else cloudStyle
     /** Efeito cosmético em volta do mago. */
     var auraStyle: AuraStyle = AuraStyle.NONE
 
@@ -813,6 +819,7 @@ class Wizard {
             if (impactT > 1.3f) impactT = -1f
         }
         if (mountT >= 0f) { mountT += dt; if (mountT > MOUNT_TIME) mountT = -1f }
+        if (swapT >= 0f) { swapT += dt; if (swapT > CLOUD_SWAP_HALF * 3f) swapT = -1f }
         if (rainbowArcT >= 0f) { rainbowArcT += dt; if (rainbowArcT > RAINBOW_ARC_TIME) rainbowArcT = -1f }
         if (finImpactT >= 0f) {
             finImpactT += dt
@@ -2104,6 +2111,11 @@ class Wizard {
             canvas.save()
             canvas.translate(0f, bob * 0.55f)
             canvas.scale(1f + 0.45f * ps.lie - cloudSquash, 1f + cloudSquash)
+            if (swapT >= 0f) {
+                val k = if (swapT <= CLOUD_SWAP_HALF) 1f - 0.75f * smoothstep(0f, CLOUD_SWAP_HALF, swapT)
+                else 0.25f + 0.75f * easeOutBack(((swapT - CLOUD_SWAP_HALF) / (CLOUD_SWAP_HALF * 2f)).coerceIn(0f, 1f))
+                canvas.scale(k, k, 0f, 40f)
+            }
             if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
             canvas.restore()
             return
@@ -2310,6 +2322,16 @@ class Wizard {
         drawFinaleImpact(canvas)
     }
 
+    /** Só a nuvem animada, centrada na origem (cards da aba Nuvens). */
+    fun drawCloudOnly(canvas: Canvas) {
+        canvas.save()
+        canvas.translate(0f, sin(clock * 1.7f) * 5f - 36f)
+        drawCloudBack(canvas)
+        drawCloudFront(canvas)
+        drawMountRing(canvas)
+        canvas.restore()
+    }
+
     private fun drawCharacter(canvas: Canvas) {
         val ps = pose
         canvas.save()
@@ -2399,7 +2421,7 @@ class Wizard {
     // ---------------------------------------------------------------- nuvem
 
     private fun drawCloudBack(canvas: Canvas) {
-        if (cloudStyle == CloudStyle.AURORA) { drawAuroraBack(canvas); return }
+        if (shownCloud == CloudStyle.AURORA) { drawAuroraBack(canvas); return }
         val pulse = 0.75f + 0.25f * sin(clock * 2.4f)
         canvas.save()
         canvas.scale(1f, 0.38f)
@@ -2433,7 +2455,7 @@ class Wizard {
     }
 
     private fun drawCloudFront(canvas: Canvas) {
-        if (cloudStyle == CloudStyle.AURORA) {
+        if (shownCloud == CloudStyle.AURORA) {
             drawAuroraFront(canvas)
             if (skin.look == WizardLook.AQUA) drawCloudWater(canvas)
             return
@@ -4804,6 +4826,7 @@ class Wizard {
 
         const val CLOUD_INK = 0xFF7563B3.toInt()
         const val MOUNT_TIME = 0.9f
+        const val CLOUD_SWAP_HALF = 0.16f
         const val RAINBOW_ARC_TIME = 2.2f
         const val AURORA_INK = 0xFF6A3596.toInt()
         val AURORA_SPARKS = intArrayOf(0xFFFFC2EC.toInt(), 0xFFE0B8FF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF8FD0.toInt(), 0xFFB98CFF.toInt())
