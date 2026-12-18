@@ -32,6 +32,16 @@ class GameEngine(
     var wizardSummonCount: Int = 0
     var activeDebuffMessage: String? = null
     var hasRevivedThisGame: Boolean = false
+    /** Encaixes perfeitos da partida (Passe de Batalha). */
+    var perfects: Int = 0
+        private set
+    /** Identifica a partida (muda a cada novo jogo): o Passe conta cada partida uma vez só. */
+    var gameId: Int = 0
+        private set
+    var startedAtMs: Long = 0L
+        private set
+    /** Blocos empilhados nesta partida (o placar pode ter bônus de poderes). */
+    val blocksPlaced: Int get() = stackCount
 
     // Medidas escalam com a tela (1080 px de largura = referência, limitada pela altura para
     // telas largas não gerarem blocos gigantes) e com o zoom da câmera.
@@ -76,6 +86,9 @@ class GameEngine(
 
     fun startNewGame() {
         score = 0
+        perfects = 0
+        gameId++
+        startedAtMs = android.os.SystemClock.uptimeMillis()
         stackCount = 0
         moveSpeed = INITIAL_MOVE_SPEED * speedUnit
         placementCount = 0
@@ -178,6 +191,7 @@ class GameEngine(
             tower.addBlock(current)
             prefs.coins += 2 * coinMultiplier
             lastWasPerfect = true
+            perfects++
             placed = true
         } else {
             val r = PlacementRules.resolve(current.x, current.width, top.x, top.width, tolerance)
@@ -188,6 +202,7 @@ class GameEngine(
                 if (r.kind == PlacementRules.Kind.PERFECT) {
                     prefs.coins += 2 * coinMultiplier
                     lastWasPerfect = true
+                    perfects++
                 } else {
                     prefs.coins += 1 * coinMultiplier
                     lastCutX = r.cutX

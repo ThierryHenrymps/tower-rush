@@ -1,11 +1,14 @@
 package com.henry.towerrush.media
 
+import com.henry.towerrush.entities.WizardSkin
+import com.henry.towerrush.versus.VersusCurse
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.SystemClock
 import android.util.Log
+import java.util.concurrent.Executors
 import com.henry.towerrush.BuildConfig
 import com.henry.towerrush.R
 import kotlin.math.abs
@@ -33,7 +36,14 @@ enum class WizardSfx(val resId: Int, val volume: Float, val cooldownMs: Long, va
     CLOUD_BREAK(R.raw.wiz_cloud_break, 0.55f, 250L, true),
     FALL(R.raw.wiz_fall, 0.45f, 250L, true),
     LAND(R.raw.wiz_land, 0.7f, 250L, true),
-    CLOUD_FORM(R.raw.wiz_cloud_form, 0.6f, 250L, true)
+    CLOUD_FORM(R.raw.wiz_cloud_form, 0.6f, 250L, true),
+
+    /** Duelo 1v1, finalização: carga → disparo → impacto (onda na skin Maré) → queda do derrotado. */
+    FINALE_CHARGE(R.raw.fin_charge, 0.7f, 500L, true),
+    FINALE_LAUNCH(R.raw.fin_launch, 0.8f, 500L, true),
+    FINALE_IMPACT(R.raw.fin_impact, 0.9f, 500L, true),
+    FINALE_WAVE(R.raw.fin_wave, 0.9f, 500L, true),
+    KO_FALL(R.raw.fin_ko_fall, 0.6f, 500L, true)
 }
 
 /**
@@ -68,21 +78,25 @@ enum class Voice(val key: String, val volume: Float, val cooldownMs: Long, val i
 }
 
 class SoundManager(context: Context) {
-    private companion object {
-        const val TAG = "TRAudio"
+    companion object {
+        private const val TAG = "TRAudio"
         /** Prioridade no SoundPool: com todos os canais ocupados, efeitos cedem lugar às vozes. */
-        const val PRIORITY_SFX = 1
-        const val PRIORITY_VOICE = 2
+        private const val PRIORITY_SFX = 1
+        private const val PRIORITY_VOICE = 2
         /** Ganho extra das vozes: precisam se destacar da música e dos blocos. */
-        const val VOICE_GAIN = 1.15f
+        private const val VOICE_GAIN = 1.15f
         /** Quanto a música abaixa (multiplicador) enquanto um mago fala. */
-        const val DUCK_LEVEL = 0.55f
+        private const val DUCK_LEVEL = 0.55f
+        /** Trilha dos menus e do modo clássico (as arenas do 1v1 usam music_<arena>). */
+        const val MAIN_TRACK = "background_music"
+        /** Passo por quadro (60 fps) dos fades: entra em ~1,2 s, sai em ~0,8 s. */
+        private const val FADE_IN_STEP = 1f / 72f
+        private const val FADE_OUT_STEP = 1f / 48f
     }
 
     private fun log(msg: String) { if (BuildConfig.DEBUG) Log.d(TAG, msg) }
 
     private val appContext = context.applicationContext
-    private var bgPlayer: MediaPlayer? = null
     private var newRecordPlayer: MediaPlayer? = null
 
     // Efeitos curtos: SoundPool (baixa latência). Até 8 sons simultâneos: dois magos no
@@ -97,10 +111,35 @@ class SoundManager(context: Context) {
         )
         .build()
     private val loaded = HashSet<Int>()
+
+    // O ouvinte precisa existir ANTES do primeiro load(): avisos de carregamento que chegam
+    // sem ouvinte se perdem, e o som ficaria para sempre "ainda carregando" (mudo).
+    init {
+        pool.setOnLoadCompleteListener { _, id, status ->
+            if (status == 0) synchronized(loaded) { loaded.add(id) }
+            if (status != 0) Log.w(TAG, "falha ao carregar som id=$id status=$status")
+            else log("load id=$id total=${loaded.size}")
+        }
+    }
     private val blockPlaceId = pool.load(appContext, R.raw.block_place, 1)
     private val waterSplashId = pool.load(appContext, R.raw.water_splash, 1)
     private val magicEventId = pool.load(appContext, R.raw.magic_event, 1)
     private val wizardIds = IntArray(WizardSfx.values().size) { pool.load(appContext, WizardSfx.values()[it].resId, 1) }
+
+    private fun loadRaw(name: String): Int {
+        val res = appContext.resources.getIdentifier(name, "raw", appContext.packageName)
+        return if (res != 0) pool.load(appContext, res, 1) else 0
+    }
+    /**
+     * Sons das maldições do 1v1 (curse_<nome>.wav), pré-carregados já na criação: o SoundPool
+     * carrega em segundo plano, então carregar só no 1º uso deixava a 1ª ativação muda.
+     */
+    private val curseIds: Map<String, Int> =
+        VersusCurse.values().associate { it.name to loadRaw("curse_" + it.name.lowercase()) }
+    private val curseEndId = loadRaw("curse_end")
+    private val curseFlipId = loadRaw("curse_flip")
+    private val victoryId = loadRaw("jingle_victory")
+    private val defeatId = loadRaw("jingle_defeat")
     private val lastPlayed = LongArray(WizardSfx.values().size)
     private var lastWizardSound = 0L
     private var magicStream = 0
@@ -127,13 +166,6 @@ class SoundManager(context: Context) {
     @Volatile var sfxVolume: Float = 0.8f
     @Volatile var sfxEnabled: Boolean = true
 
-    init {
-        pool.setOnLoadCompleteListener { _, id, status ->
-            if (status == 0) synchronized(loaded) { loaded.add(id) }
-            if (status != 0) Log.w(TAG, "falha ao carregar som id=$id status=$status")
-            else log("load id=$id total=${loaded.size}")
-        }
-    }
 
     private val effectiveSfx: Float get() = if (sfxEnabled) sfxVolume.coerceIn(0f, 1f) else 0f
 
@@ -148,57 +180,129 @@ class SoundManager(context: Context) {
         return stream
     }
 
+    // ================================================================ música
+
+    /**
+     * Uma trilha tocando (ou entrando/saindo em fade). No máximo duas existem ao mesmo tempo:
+     * a que está saindo e a que está entrando. Cada uma é carregada só quando é pedida (nunca
+     * todas juntas) e liberada assim que o fade-out termina.
+     */
+    private class MusicChannel(val track: String, val player: MediaPlayer) {
+        var gain = 0f
+        var target = 1f
+        var applied = -1f
+    }
+
+    private val channels = ArrayList<MusicChannel>()
+    /** Carregamento das trilhas fora da thread do jogo (sem travar quadros ao trocar de mapa). */
+    private val musicLoader = Executors.newSingleThreadExecutor()
+    /** Trilha que deveria estar tocando (nome do arquivo em res/raw). */
+    @Volatile private var currentTrack = MAIN_TRACK
+    /** Música pausada pelo jogo (novo recorde, anúncio, saída do app). */
+    @Volatile private var musicStopped = true
+
     /** Volume da música escolhido pelo jogador (0..1). */
     @Volatile private var musicVolume = 0.4f
     @Volatile private var duckUntil = 0L
-    private var appliedMusic = -1f
+    /** Abaixa a música (multiplicador 0..1) em momentos especiais, como a finalização do duelo. */
+    @Volatile private var musicDim = 1f
+    private var dimApplied = 1f
 
     /**
-     * Inicia/retoma a música. Sem argumento, usa o volume que o jogador configurou
-     * (antes, as chamadas sem argumento voltavam a música para 0,4 e ignoravam o ajuste).
+     * Inicia/retoma a música da trilha atual. Sem argumento, usa o volume que o jogador
+     * configurou (antes, as chamadas sem argumento voltavam a música para 0,4 e ignoravam o ajuste).
      */
     fun startBackgroundMusic(initialVolume: Float? = null) {
-        try {
-            if (initialVolume != null) musicVolume = initialVolume.coerceIn(0f, 1f)
-            val v = currentMusicLevel()
-            appliedMusic = v
-            if (bgPlayer == null) {
-                bgPlayer = MediaPlayer.create(appContext, R.raw.background_music).apply {
-                    isLooping = true
-                    setVolume(v, v)
-                    start()
-                }
-            } else if (!bgPlayer!!.isPlaying) {
-                bgPlayer?.setVolume(v, v)
-                bgPlayer?.start()
+        if (initialVolume != null) musicVolume = initialVolume.coerceIn(0f, 1f)
+        musicStopped = false
+        val track = currentTrack
+        val existing = synchronized(channels) { channels.lastOrNull { it.track == track } }
+        if (existing == null) {
+            loadTrack(track)
+        } else {
+            existing.target = 1f
+            try { if (!existing.player.isPlaying) existing.player.start() } catch (e: Exception) {}
+        }
+    }
+
+    /**
+     * Troca a trilha com transição suave: a atual sai em fade-out e a nova entra em fade-in.
+     * Pedir a mesma trilha não faz nada; voltar para uma que ainda está saindo só a traz de volta.
+     */
+    fun setMusicTrack(track: String) {
+        if (track == currentTrack) return
+        currentTrack = track
+        var revived = false
+        synchronized(channels) {
+            for (ch in channels) {
+                if (ch.track == track) { ch.target = 1f; revived = true } else ch.target = 0f
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        }
+        if (!revived && !musicStopped) loadTrack(track)
+    }
+
+    private fun loadTrack(track: String) {
+        val res = appContext.resources.getIdentifier(track, "raw", appContext.packageName)
+        if (res == 0) { Log.w(TAG, "trilha ausente: $track"); return }
+        musicLoader.execute {
+            val mp = try { MediaPlayer.create(appContext, res) } catch (e: Exception) { null } ?: return@execute
+            synchronized(channels) {
+                val stillWanted = currentTrack == track && !musicStopped && channels.none { it.track == track && it.target > 0f }
+                if (!stillWanted) { mp.release(); return@execute }
+                // nunca mais que duas trilhas vivas: a mais antiga (já saindo) é liberada
+                while (channels.size >= 2) {
+                    val old = channels.removeAt(0)
+                    try { old.player.release() } catch (e: Exception) {}
+                }
+                try {
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    mp.start()
+                    channels.add(MusicChannel(track, mp))
+                    log("música: $track")
+                } catch (e: Exception) {
+                    mp.release()
+                }
+            }
         }
     }
 
     private fun currentMusicLevel(): Float =
-        musicVolume * if (SystemClock.uptimeMillis() < duckUntil) DUCK_LEVEL else 1f
+        musicVolume * dimApplied * if (SystemClock.uptimeMillis() < duckUntil) DUCK_LEVEL else 1f
+
+    fun setMusicDim(level: Float) { musicDim = level.coerceIn(0f, 1f) }
 
     /**
-     * Chamado a cada quadro: suaviza o "ducking" (a música abaixa enquanto um mago fala e
-     * volta sozinha depois), sem cortes bruscos.
+     * Chamado a cada quadro: fades de entrada/saída das trilhas, "ducking" (a música abaixa
+     * enquanto um mago fala) e o escurecimento da finalização, sempre sem cortes bruscos.
      */
     fun update() {
-        val target = currentMusicLevel()
-        if (appliedMusic < 0f) return
-        val next = appliedMusic + (target - appliedMusic) * 0.25f
-        if (abs(next - appliedMusic) < 0.004f && abs(target - appliedMusic) < 0.004f) return
-        appliedMusic = if (abs(target - next) < 0.004f) target else next
-        try { bgPlayer?.setVolume(appliedMusic, appliedMusic) } catch (e: Exception) {}
+        dimApplied += (musicDim - dimApplied) * 0.06f
+        val level = currentMusicLevel()
+        synchronized(channels) {
+            val it = channels.iterator()
+            while (it.hasNext()) {
+                val ch = it.next()
+                ch.gain = if (ch.target > ch.gain) (ch.gain + FADE_IN_STEP).coerceAtMost(ch.target)
+                else (ch.gain - FADE_OUT_STEP).coerceAtLeast(ch.target)
+                if (ch.target <= 0f && ch.gain <= 0f) {
+                    try { ch.player.stop(); ch.player.release() } catch (e: Exception) {}
+                    it.remove()
+                    continue
+                }
+                // curva quadrática: o fade soa linear ao ouvido
+                val v = level * ch.gain * ch.gain
+                if (abs(v - ch.applied) > 0.003f) {
+                    ch.applied = v
+                    try { ch.player.setVolume(v, v) } catch (e: Exception) {}
+                }
+            }
+        }
     }
 
     fun setMusicVolume(vol: Float) {
         musicVolume = vol.coerceIn(0f, 1f)
-        val v = currentMusicLevel()
-        appliedMusic = v
         try {
-            bgPlayer?.setVolume(v, v)
             newRecordPlayer?.setVolume(musicVolume, musicVolume)
         } catch (e: Exception) {
             e.printStackTrace()
@@ -206,10 +310,9 @@ class SoundManager(context: Context) {
     }
 
     fun stopBackgroundMusic() {
-        try {
-            bgPlayer?.pause()
-        } catch (e: Exception) {
-            e.printStackTrace()
+        musicStopped = true
+        synchronized(channels) {
+            for (ch in channels) try { if (ch.player.isPlaying) ch.player.pause() } catch (e: Exception) {}
         }
     }
 
@@ -264,7 +367,8 @@ class SoundManager(context: Context) {
         val gap = now - channelLast[ch]
         if (!voice.important && gap < 2500L) return
         if (voice.important && gap < 350L) return
-        val s = Voice.SKINS.indexOf(skin).coerceAtLeast(0)
+        // skins novas usam o timbre do mago de desenho parecido (WizardSkin.voiceId)
+        val s = Voice.SKINS.indexOf(WizardSkin.of(skin).voiceId).coerceAtLeast(0)
         val ids = voiceIds[s][v]
         var n = Random.nextInt(ids.size)
         if (n == voiceLastVariant[ch][v] && ids.size > 1) n = (n + 1) % ids.size
@@ -286,6 +390,23 @@ class SoundManager(context: Context) {
             channelLast[ch] = now
         }
     }
+
+    // ================================================================ duelo 1v1
+
+    /** Ativação de uma maldição ([name] = VersusCurse.name), do lado de quem foi atingido. */
+    fun playCurse(name: String, pan: Float = 0f) {
+        val id = curseIds[name] ?: 0
+        play(id, 0.75f, 1f, pan)
+    }
+
+    /** Uma maldição acabou (sininho curto). */
+    fun playCurseEnd(pan: Float = 0f) = play(curseEndId, 0.5f, 1f, pan)
+
+    /** Controles Invertidos: o toque só virou o bloco. */
+    fun playFlip(pan: Float = 0f) = play(curseFlipId, 0.6f, 1f, pan)
+
+    /** Fanfarra da tela de resultado (vitória ou derrota). */
+    fun playJingle(victory: Boolean) = play(if (victory) victoryId else defeatId, 0.85f)
 
     fun playNewRecord() {
         stopBackgroundMusic()
@@ -316,9 +437,12 @@ class SoundManager(context: Context) {
      */
     fun release() {
         stopMagicEvent()
+        musicStopped = true
+        synchronized(channels) {
+            for (ch in channels) try { ch.player.release() } catch (e: Exception) {}
+            channels.clear()
+        }
         try {
-            bgPlayer?.release()
-            bgPlayer = null
             newRecordPlayer?.release()
             newRecordPlayer = null
         } catch (e: Exception) {}

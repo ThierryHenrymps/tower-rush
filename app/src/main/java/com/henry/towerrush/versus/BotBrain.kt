@@ -13,14 +13,19 @@ import kotlin.random.Random
  *
  * Maldições recebidas atrapalham o bot do mesmo jeito que atrapalham uma pessoa:
  * a instabilidade pode inverter o bloco durante o tempo de reação, o turbo aumenta o erro
- * do atraso, e a névoa piora a mira.
+ * do atraso, a névoa/sombra/tempestade pioram a mira, a gravidade e o vento mudam a
+ * velocidade no meio do caminho (ele prevê com a velocidade que vê, então erra mais),
+ * o escorregadio ele compensa só em parte, e nos controles invertidos o primeiro toque
+ * dele também só vira o bloco.
  */
 class BotBrain(private val rng: Random = Random) {
     private var waitT = 0f
-    private var aimOffset = 0f
+    /** Erro de mira sorteado para este bloco (unidades de tela do mundo). */
+    private var aimError = 0f
     private var tapIn = -1
     private var lastSign = 0
     private var trackedBlock: Any? = null
+    private var seenFlip = 0L
 
     fun reset() {
         waitT = 0f; tapIn = -1; lastSign = 0; trackedBlock = null
@@ -40,12 +45,18 @@ class BotBrain(private val rng: Random = Random) {
             trackedBlock = block
             waitT = d.waitMin + rng.nextFloat() * (d.waitMax - d.waitMin)
             var sigma = d.aimSigma
-            if (VersusCurse.FOG in b.activeCurses) sigma *= 1.6f
-            if (VersusCurse.WOBBLE in b.activeCurses) sigma *= 1.3f
-            // o centro do bloco mira o centro do topo
-            aimOffset = gaussian() * sigma * unit + (top.width - block.width) / 2f
+            val curses = b.activeCurses
+            for (c in curses) sigma *= sigmaFactor(c)
+            aimError = gaussian() * sigma.coerceAtMost(d.aimSigma * 3f) * unit
             tapIn = -1
             lastSign = 0
+        }
+        if (b.flipAtMs != seenFlip) {
+            // o toque só virou o bloco (Controles Invertidos): um instante de surpresa e mira de novo
+            seenFlip = b.flipAtMs
+            tapIn = -1
+            lastSign = 0
+            waitT = 0.2f + rng.nextFloat() * 0.25f
         }
         if (tapIn >= 0) {
             if (tapIn == 0) { tapIn = -1; return true }
@@ -56,15 +67,32 @@ class BotBrain(private val rng: Random = Random) {
 
         // onde o bloco estará quando o toque acontecer (compensação imperfeita do atraso)
         val dir = if (b.movingRight) 1f else -1f
-        val predicted = block.x + dir * b.currentSpeed * d.latencyFrames * d.anticipation
-        val target = top.x + aimOffset
+        val speed = b.instantSpeed
+        var predicted = block.x + dir * speed * d.latencyFrames * d.anticipation
+        // escorregadio: sabe que o bloco vai deslizar e adianta o toque (só em parte)
+        if (b.hasCurse(VersusCurse.SLIPPERY)) predicted += dir * speed * Builder.SLIP_FRAMES * d.anticipation
+        // o centro do bloco mira o centro do topo (a largura pode mudar: Pequeno Feiticeiro)
+        val target = top.x + (top.width - block.width) / 2f + aimError
         val sign = if (predicted - target >= 0f) 1 else -1
         val crossing = lastSign != 0 && sign != lastSign
         lastSign = sign
-        if (crossing || abs(predicted - target) < b.currentSpeed * 0.5f) {
+        if (crossing || abs(predicted - target) < speed * 0.5f) {
             tapIn = d.latencyFrames
         }
         return false
+    }
+
+    /** Quanto cada maldição piora a mira (1 = não piora). */
+    private fun sigmaFactor(c: VersusCurse): Float = when (c) {
+        VersusCurse.FOG -> 1.6f
+        VersusCurse.WOBBLE -> 1.3f
+        VersusCurse.SHADOW -> 1.35f
+        VersusCurse.STORM -> 1.4f
+        VersusCurse.HEAVY -> 1.2f
+        VersusCurse.WIND -> 1.15f
+        VersusCurse.TINY -> 1.2f
+        VersusCurse.SLIPPERY -> 1.25f
+        else -> 1f
     }
 
     private fun gaussian(): Float {

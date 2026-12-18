@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 
 class GamePreferences(context: Context) {
+    /** Mesmo arquivo para moedas, coleção e Passe: um resgate grava tudo numa única escrita. */
+    val raw: SharedPreferences get() = prefs
     private val prefs: SharedPreferences =
         context.getSharedPreferences("tower_rush_prefs", Context.MODE_PRIVATE)
 
     companion object {
         private const val KEY_HIGH_SCORE = "high_score"
-        private const val KEY_COINS = "coins"
+        const val KEY_COINS = "coins"
         private const val KEY_SELECTED_THEME = "selected_theme"
         private const val KEY_UNLOCKED_THEMES = "unlocked_themes"
         private const val KEY_COMPLETED_MATCHES = "completed_matches"
@@ -19,6 +21,9 @@ class GamePreferences(context: Context) {
         private const val KEY_SFX_ENABLED = "sfx_enabled"
         private const val KEY_VERSUS_DIFFICULTY = "versus_difficulty"
         private const val KEY_VERSUS_ARENA = "versus_arena"
+        const val KEY_OWNED_COSMETICS = "owned_cosmetics"
+        private const val KEY_EQUIPPED_CLOUD = "equipped_cloud"
+        private const val KEY_EQUIPPED_AURA = "equipped_aura"
     }
 
     var highScore: Int
@@ -65,6 +70,30 @@ class GamePreferences(context: Context) {
     var wizardColor: String
         get() = prefs.getString(KEY_WIZARD_COLOR, "red") ?: "red"
         set(value) = prefs.edit().putString(KEY_WIZARD_COLOR, value).apply()
+
+    /** Nuvem equipada (id do CosmeticCatalog). */
+    var equippedCloud: String
+        get() = prefs.getString(KEY_EQUIPPED_CLOUD, "cloud_classic") ?: "cloud_classic"
+        set(value) = prefs.edit().putString(KEY_EQUIPPED_CLOUD, value).apply()
+
+    /** Efeito cosmético equipado (id do CosmeticCatalog, ou "" = nenhum). */
+    var equippedAura: String
+        get() = prefs.getString(KEY_EQUIPPED_AURA, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_EQUIPPED_AURA, value).apply()
+
+    /** Cosméticos conquistados (passe, moedas, peças). Ids do CosmeticCatalog. */
+    val ownedCosmetics: Set<String>
+        get() = prefs.getStringSet(KEY_OWNED_COSMETICS, emptySet())!!.toSet()
+
+    /**
+     * Várias alterações numa ÚNICA gravação atômica (ex.: marcar um nível como resgatado e
+     * somar as moedas): ou tudo é salvo, ou nada — sem recompensa duplicada ou perdida.
+     */
+    fun transaction(block: (SharedPreferences.Editor) -> Unit) {
+        val ed = prefs.edit()
+        block(ed)
+        ed.apply()
+    }
 
     fun getUnlockedThemes(): Set<String> {
         return prefs.getStringSet(KEY_UNLOCKED_THEMES, setOf("candy", "aurora")) ?: setOf("candy", "aurora")

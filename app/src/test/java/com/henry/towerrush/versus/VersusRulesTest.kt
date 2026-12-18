@@ -51,6 +51,67 @@ class VersusRulesTest {
     }
 
     @Test
+    fun offerNeverHasTwoStrongCurses() {
+        repeat(500) {
+            val c = VersusRules.curseOffer(Random(it))
+            assertTrue(c.count { x -> x.tier == CurseTier.STRONG } <= 1)
+        }
+    }
+
+    @Test
+    fun strongBlockedOfferHasNoStrongCurse() {
+        repeat(300) {
+            val c = VersusRules.curseOffer(Random(it), strongBlocked = true)
+            assertEquals(3, c.toSet().size)
+            assertTrue(c.none { x -> x.tier == CurseTier.STRONG })
+        }
+    }
+
+    @Test
+    fun offerSkipsActiveAndCoolingCurses() {
+        val excluded = setOf(VersusCurse.FOG, VersusCurse.TURBO, VersusCurse.STORM, VersusCurse.INVERT)
+        repeat(300) {
+            val c = VersusRules.curseOffer(Random(it), excluded)
+            assertEquals(3, c.toSet().size)
+            assertTrue(c.none { x -> x in excluded })
+        }
+    }
+
+    @Test
+    fun offerNeverEmptyEvenIfAlmostEverythingIsExcluded() {
+        val excluded = VersusCurse.values().toSet() - VersusCurse.WIND
+        repeat(50) {
+            val c = VersusRules.curseOffer(Random(it), excluded)
+            assertEquals(3, c.toSet().size)
+        }
+    }
+
+    @Test
+    fun lighterCursesAreOfferedMoreOften() {
+        val seen = HashMap<CurseTier, Int>()
+        repeat(4000) { VersusRules.curseOffer(Random(it)).forEach { c -> seen[c.tier] = (seen[c.tier] ?: 0) + 1 } }
+        val perCurse = CurseTier.values().associateWith { t -> seen[t]!!.toFloat() / VersusCurse.values().count { it.tier == t } }
+        assertTrue(perCurse[CurseTier.LIGHT]!! > perCurse[CurseTier.STRONG]!!)
+    }
+
+    @Test
+    fun everyTimedCurseHasShortBalancedDuration() {
+        for (c in VersusCurse.values()) {
+            val d = VersusRules.curseSeconds(c)
+            if (c == VersusCurse.SHRINK) assertEquals(0f, d, 0f) else assertTrue("$c", d in 3f..7f)
+        }
+        // inversão de controles: curta para não frustrar
+        assertTrue(VersusRules.curseSeconds(VersusCurse.INVERT) <= 4f)
+        assertTrue(VersusRules.CURSE_SPEED_MIN > 0.3f && VersusRules.CURSE_SPEED_MAX < 2f)
+    }
+
+    @Test
+    fun botScoresEveryCurse() {
+        val rival = RivalView(2, 0.6f, 1.3f, 2, emptySet())
+        for (c in VersusCurse.values()) assertTrue("$c", VersusRules.curseScore(c, rival) > 0f)
+    }
+
+    @Test
     fun leaderByHeartsThenHeight() {
         assertEquals(-1, VersusRules.leader(3, 2, 2, 10))
         assertEquals(1, VersusRules.leader(2, 9, 2, 10))

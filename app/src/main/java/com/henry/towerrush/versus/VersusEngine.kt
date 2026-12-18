@@ -4,6 +4,8 @@ import android.os.SystemClock
 import com.henry.towerrush.arena.Arena
 import com.henry.towerrush.data.GamePreferences
 import com.henry.towerrush.entities.Wizard
+import com.henry.towerrush.entities.WizardLook
+import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.store.StoreManager
@@ -15,7 +17,15 @@ import kotlin.random.Random
  * as maldições e o personagem do mago.
  */
 class VersusEngine(private val prefs: GamePreferences, private val store: StoreManager) {
-    enum class Phase { COUNTDOWN, PLAYING, FINISHED }
+    /**
+     * [FINALE]: alguém venceu. O resultado já está decidido (e a recompensa já foi paga); só a
+     * cinemática está rodando: o vencedor carrega e dispara o golpe final, o derrotado cai para
+     * fora do mapa. Nada da partida é processado nessa fase. Depois vem [FINISHED] (resultado).
+     */
+    enum class Phase { COUNTDOWN, PLAYING, FINALE, FINISHED }
+
+    /** Momentos da finalização (sons e música na View). */
+    enum class FinaleEvent { START, IMPACT, RESULT }
 
     /** Evento do mago de um participante (cartas na mesa). */
     class WizardEvent(val kind: EventKind, val powers: List<PowerUpType>, val curses: List<VersusCurse>) {
@@ -53,6 +63,24 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
     /** Disparado quando um participante perde uma chance / encaixa / recebe maldição (sons na View). */
     var onPlaced: ((Builder, Builder.Outcome) -> Unit)? = null
     var onMagicEvent: (() -> Unit)? = null
+    /** Uma maldição atingiu / deixou de valer para [Builder]; e o toque que só virou o bloco. */
+    var onCurseApplied: ((Builder, VersusCurse) -> Unit)? = null
+    var onCurseEnded: ((Builder, VersusCurse) -> Unit)? = null
+    var onFlip: ((Builder) -> Unit)? = null
+    var onFinaleEvent: ((FinaleEvent) -> Unit)? = null
+
+    /** Duração da partida (s), mostrada no resultado. */
+    var matchTime = 0f; private set
+    /** Maldições que o jogador lançou no rival nesta partida (missões do Passe). */
+    var playerCursesCast = 0; private set
+    /** Instante (em [phaseT] da finalização) em que o golpe acertou: clarão e tremor na tela. */
+    var finaleImpactT = -1f; private set
+    /** Vencedor e derrotado (válidos a partir de [Phase.FINALE]). */
+    val winnerWizard: Wizard get() = if (playerWon) playerWizard else botWizard
+    val loserWizard: Wizard get() = if (playerWon) botWizard else playerWizard
+    private var pendingReappear = false
+    /** Escala visual de cada mago (Pequeno Feiticeiro encolhe o mago atingido). */
+    private val tinyScale = floatArrayOf(1f, 1f)
 
     var metrics: WorldMetrics? = null; private set
     /** Toques chegam pela thread de UI; são aplicados na thread do jogo em [update]. */
@@ -68,10 +96,17 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
 
     fun setMetrics(m: WorldMetrics) { metrics = m }
 
+    init {
+        for (b in arrayOf(player, bot)) {
+            b.onCurseEnded = { c -> onCurseEnded?.invoke(b, c) }
+            b.onFlip = { onFlip?.invoke(b) }
+        }
+    }
+
     /** Skin do rival: sempre diferente da do jogador (Brasa × Arteiro, Cobalto × Arteiro...). */
-    fun skinFor(color: String): String = when (color) {
-        "purple" -> "red"
-        "red" -> "blue"
+    fun skinFor(color: String): String = when (WizardSkin.of(color).look) {
+        WizardLook.PURPLE, WizardLook.RAINBOW -> "red"
+        WizardLook.RED -> "blue"
         else -> "purple"
     }
 
@@ -92,6 +127,11 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         seenEvents[0] = 0; seenEvents[1] = 0
         recoveryT[0] = 0f; recoveryT[1] = 0f
         playerWon = false; reward = 0
+        matchTime = 0f
+        playerCursesCast = 0
+        finaleImpactT = -1f
+        pendingReappear = false
+        tinyScale[0] = 1f; tinyScale[1] = 1f
         phase = Phase.COUNTDOWN
         phaseT = 0f
         layout.resetCameras(m.baseY)
@@ -115,6 +155,7 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
                 player.spawn(); bot.spawn()
             }
             Phase.PLAYING -> {
+                matchTime += dt
                 updateBot(dt)
                 updateEvents(dt)
                 updateRecovery(player, 0, dt)
@@ -122,6 +163,12 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
                 checkReactions(player, bot, 0)
                 checkReactions(bot, player, 1)
                 if (player.isOut || bot.isOut) finish()
+            }
+            Phase.FINALE -> {
+                val loser = loserWizard
+                winnerWizard.retargetFinale(loser.x, loser.y - 170f * loser.scale)
+                // trava de segurança: o resultado aparece mesmo que algum efeito não termine
+                if (phaseT > FINALE_TIMEOUT) completeFinale()
             }
             Phase.FINISHED -> {}
         }
@@ -234,8 +281,12 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         b.pauseForWizard()
         b.appearances++
         val kind = VersusRules.eventKind(b.appearances)
-        val ev = if (kind == EventKind.CURSE) WizardEvent(kind, emptyList(), VersusRules.curseOffer())
-        else WizardEvent(kind, VersusRules.powerOffer(), emptyList())
+        val rival = if (b === player) bot else player
+        val ev = if (kind == EventKind.CURSE) {
+            // sem repetir o que já pesa sobre o rival, nem o que acabou de acabar, nem forte sobre forte
+            val excluded = VersusCurse.values().filter { rival.hasCurse(it) || rival.onCooldown(it) }.toSet()
+            WizardEvent(kind, emptyList(), VersusRules.curseOffer(Random, excluded, rival.hasStrongCurse))
+        } else WizardEvent(kind, VersusRules.powerOffer(), emptyList())
         val wz = wizardOf(b)
         wz.summon(ev.powers)
         if (b === player) {
@@ -298,10 +349,14 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
             }
         } else {
             val curse = ev.curses[index]
+            if (me === player) playerCursesCast++
             topScreen(rival, pts)
             rivalWz.expressSurprise()
             wz.castCurse(curse.title, curse.color, pts[0], pts[1]) {
-                if (phase == Phase.PLAYING) rival.applyCurse(curse)
+                if (phase == Phase.PLAYING) {
+                    rival.applyCurse(curse)
+                    onCurseApplied?.invoke(rival, curse)
+                }
                 rivalWz.expressHurt()
                 later(0.9f) { rivalWz.expressAngry() }
                 endEvent(me)
@@ -328,29 +383,59 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         out[1] = layout.worldToScreenY(side, (v[1] + v[5]) * 0.5f)
     }
 
+    /**
+     * Alguém ficou sem chances. O resultado é decidido AQUI, uma única vez (e a recompensa é
+     * paga na hora): a cinemática que vem depois não muda nada. Daqui em diante nenhuma ação
+     * da partida é processada (sem blocos, toques, cartas ou maldições).
+     */
     private fun finish() {
-        if (phase == Phase.FINISHED) return
-        phase = Phase.FINISHED
+        if (phase != Phase.PLAYING) return
+        phase = Phase.FINALE
         phaseT = 0f
         finishedAtMs = SystemClock.uptimeMillis()
         playerWon = bot.isOut && !player.isOut
-        player.pauseForWizard(); bot.pauseForWizard()
-        playerEvent = null; botEvent = null
-        playerWizard.onNewGame(); botWizard.onNewGame()
-        val winner = if (playerWon) playerWizard else botWizard
-        val loser = if (playerWon) botWizard else playerWizard
-        later(0.6f) { winner.celebrateLong(4.5f); loser.expressSad() }
-        later(5.2f) { winner.taunt(2.5f); loser.expressAngry(2.5f) }
         if (playerWon) {
             reward = VersusRules.WIN_REWARD
             prefs.coins += reward
         }
+        player.pauseForWizard(); bot.pauseForWizard()
+        playerEvent = null; botEvent = null
+        reactions.clear()
+        finaleImpactT = -1f
+        val winner = winnerWizard
+        val loser = loserWizard
+        loser.braceForFinale()
+        winner.finaleAttack(loser.x, loser.y - 170f * loser.scale) {
+            if (phase != Phase.FINALE) return@finaleAttack
+            finaleImpactT = phaseT
+            onFinaleEvent?.invoke(FinaleEvent.IMPACT)
+            loser.knockOut(winner.x, layout.height) {
+                if (phase == Phase.FINALE) later(0.45f) { completeFinale() }
+            }
+        }
+        onFinaleEvent?.invoke(FinaleEvent.START)
+    }
+
+    /** Fim da cinemática: tela de resultado (chamado uma vez; a trava de tempo também chama). */
+    private fun completeFinale() {
+        if (phase != Phase.FINALE) return
+        phase = Phase.FINISHED
+        phaseT = 0f
+        val winner = winnerWizard
+        val loser = loserWizard
+        if (winner.inFinale) winner.onNewGame()
+        // o derrotado volta para a faixa do resultado (depois que as posições forem atualizadas)
+        pendingReappear = true
+        later(0.3f) { winner.celebrateLong(4.5f); loser.expressSad() }
+        later(5f) { winner.taunt(2.5f); loser.expressAngry(2.5f) }
+        onFinaleEvent?.invoke(FinaleEvent.RESULT)
     }
 
     /** Sai da partida (menu/voltar): cancela tudo. */
     fun abort() {
         playerEvent = null; botEvent = null
         reactions.clear()
+        pendingReappear = false
         playerWizard.onNewGame(); botWizard.onNewGame()
         phase = Phase.FINISHED
     }
@@ -405,8 +490,15 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
             val s = l.wizardScale
             val inner = l.width / 2f - 22f * l.u - 170f * s
             val room = 110f * s
-            playerWizard.setHome(inner, feetOver(player, 0), s, room, 0f)
-            botWizard.setHome(l.width - inner, feetOver(bot, 1), s, 0f, room)
+            // Pequeno Feiticeiro: o mago atingido encolhe (e volta ao normal) aos poucos
+            tinyScale[0] += ((if (player.hasCurse(VersusCurse.TINY)) TINY_WIZARD else 1f) - tinyScale[0]) * 0.08f
+            tinyScale[1] += ((if (bot.hasCurse(VersusCurse.TINY)) TINY_WIZARD else 1f) - tinyScale[1]) * 0.08f
+            playerWizard.setHome(inner, feetOver(player, 0), s * tinyScale[0], room, 0f)
+            botWizard.setHome(l.width - inner, feetOver(bot, 1), s * tinyScale[1], 0f, room)
+        }
+        if (pendingReappear && phase == Phase.FINISHED) {
+            pendingReappear = false
+            loserWizard.reappear()
         }
 
         // palcos das cartas: mesmas posições e tamanhos de antes
@@ -451,6 +543,10 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         const val COUNTDOWN_SECONDS = 2.6f
         /** Segurança: se a sequência de volta não terminar nesse tempo, o jogo segue mesmo assim. */
         const val RECOVERY_TIMEOUT = 4.5f
+        /** Segurança: a finalização nunca passa disso (o resultado aparece de qualquer jeito). */
+        const val FINALE_TIMEOUT = 6.5f
+        /** Escala do mago sob o Pequeno Feiticeiro. */
+        const val TINY_WIZARD = 0.62f
         /** Paleta do rival: magenta/coral, para as torres nunca se confundirem. */
         val RIVAL_COLORS = listOf(
             0xFFE0457B.toInt(), 0xFFFF7A59.toInt(), 0xFFB23A9A.toInt(), 0xFFFF9EC4.toInt(), 0xFF7E3FD0.toInt()

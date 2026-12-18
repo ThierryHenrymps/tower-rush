@@ -2,6 +2,7 @@ package com.henry.towerrush.entities
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -46,8 +47,11 @@ class Wizard {
     /**
      * [FALLEN]: Duelo 1v1, perdeu uma vida. Sequência própria (ver [fallAndRecover]):
      * susto → a nuvem se desfaz → queda até o topo da torre → invoca nova nuvem → sobe de volta.
+     *
+     * [FINALE]: Duelo 1v1, vencedor: carrega energia no cajado e dispara o golpe final.
+     * [KNOCKED]: Duelo 1v1, derrotado: atingido pelo golpe, perde a nuvem e cai para fora do mapa.
      */
-    enum class Phase { HIDDEN, MASCOT, PRESENTING, CASTING, RETURNING, FALLEN }
+    enum class Phase { HIDDEN, MASCOT, PRESENTING, CASTING, RETURNING, FALLEN, FINALE, KNOCKED }
 
     enum class Action {
         FLOAT, DRIFT, LIE_DOWN, SIT, LOOK_AT_PLAYER, LOOK_AROUND, STAFF_FIDDLE, MINI_MAGIC, LAUGH, ARM_WAVE,
@@ -75,6 +79,42 @@ class Wizard {
         }
     var skin: WizardSkin = WizardSkin.RED
         private set
+
+    /** Nuvem equipada (cosmético). Trocar com o mago em cena faz a nuvem "nascer" com brilho. */
+    var cloudStyle: CloudStyle = CloudStyle.CLASSIC
+        set(value) {
+            if (field != value) {
+                field = value
+                if (phase != Phase.HIDDEN) mountFx()
+            }
+        }
+    /** Efeito cosmético em volta do mago. */
+    var auraStyle: AuraStyle = AuraStyle.NONE
+
+    /** Brilho de "subir na nuvem" (s) — -1 = inativo. */
+    private var mountT = -1f
+    /** Arco-íris de vitória do Mago Arco-íris (s) — -1 = inativo. */
+    private var rainbowArcT = -1f
+
+    /** Efeito especial ao subir na nuvem (só a Nuvem Rosa e Roxa tem um). */
+    fun mountFx() {
+        if (cloudStyle != CloudStyle.AURORA) return
+        mountT = 0f
+        val cols = AURORA_SPARKS
+        repeat(16) {
+            val a = it * (2f * PI.toFloat() / 16f)
+            spawn(x + cos(a) * 60f * scale, y + 20f * scale, cos(a) * 6f * scale, sin(a) * 2.2f * scale - 1.5f * scale, cols, 0)
+        }
+    }
+
+    private fun victoryFx() {
+        if (skin.look != WizardLook.RAINBOW) return
+        rainbowArcT = 0f
+        repeat(18) {
+            val a = PI.toFloat() * (1f + it / 17f)
+            spawn(x + cos(a) * 200f * scale, y - 200f * scale + sin(a) * 200f * scale, cos(a) * 2f * scale, -2f * scale, intArrayOf(skin.sparks[it % skin.sparks.size]), 0)
+        }
+    }
 
     /** Efeitos mágicos (não vocais) do personagem. */
     var soundListener: ((Wizard, WizardSfx) -> Unit)? = null
@@ -192,6 +232,40 @@ class Wizard {
     private var onRecovered: (() -> Unit)? = null
 
     val isRecovering: Boolean get() = phase == Phase.FALLEN
+
+    // ------------------------------------------------------------ finalização do duelo (1v1)
+    private var finT = 0f
+    private var finStage = 0
+    private var finDir = 1f
+    private var finTargetX = 0f
+    private var finTargetY = 0f
+    private var finStartX = 0f
+    private var finStartY = 0f
+    private var finX = 0f
+    private var finY = 0f
+    private val finTrailX = FloatArray(20)
+    private val finTrailY = FloatArray(20)
+    private var finTrailN = 0
+    private var onFinaleImpact: (() -> Unit)? = null
+    private var finImpactT = -1f
+    private var finImpactX = 0f
+    private var finImpactY = 0f
+    // derrotado
+    private var koT = 0f
+    private var koStage = 0
+    private var koDir = 1f
+    private var koFloorY = 0f
+    private var koDone = false
+    private var onKnockedOut: (() -> Unit)? = null
+    /** Rotação do corpo (graus) e opacidade do personagem (queda para fora do mapa). */
+    private var spin = 0f
+    private var spinVel = 0f
+    private var bodyAlpha = 1f
+
+    /** Vencedor carregando/disparando o golpe final, ou derrotado caindo. */
+    val inFinale: Boolean get() = phase == Phase.FINALE || phase == Phase.KNOCKED
+    /** O derrotado já saiu de cena (fim da queda). */
+    val knockedOut: Boolean get() = phase == Phase.KNOCKED && koDone
 
     // ------------------------------------------------------------ pose (interpolada)
     private class Pose {
@@ -398,13 +472,13 @@ class Wizard {
         }
     }
 
-    fun celebrate() = react(Action.CELEBRATE, 1.5f, Voice.APPROVE) { burst(x, y - 330f * scale, 14, 6f * scale) }
+    fun celebrate() = react(Action.CELEBRATE, 1.5f, Voice.APPROVE) { burst(x, y - 330f * scale, 14, 6f * scale); victoryFx() }
     fun expressSurprise() = react(Action.SURPRISED, 1.2f, Voice.SURPRISE) {}
     fun expressSad() = react(Action.SAD, 3.2f, Voice.LOSE) {}
     fun expressAngry(duration: Float = 2.6f) = react(Action.ANGRY, duration, Voice.GRUMBLE) {}
     fun taunt(duration: Float = 2.2f) = react(Action.TAUNT, duration, Voice.TAUNT) { burst(tipScreenX, tipScreenY, 8, 4f * scale) }
     /** Vitória: comemoração longa com grito. */
-    fun celebrateLong(duration: Float = 4f) = react(Action.CELEBRATE, duration, Voice.CHEER) { burst(x, y - 330f * scale, 18, 7f * scale) }
+    fun celebrateLong(duration: Float = 4f) = react(Action.CELEBRATE, duration, Voice.CHEER) { burst(x, y - 330f * scale, 18, 7f * scale); victoryFx() }
     /** Atingido por maldição: grito de susto/irritação. */
     fun expressHurt() = react(Action.HURT, 1.6f, Voice.HURT) { burst(headScreenX, headScreenY, 10, 5f * scale) }
     /** Torre em perigo: vocalização de tensão. */
@@ -436,13 +510,107 @@ class Wizard {
         onRecovered = onReady
         queuedVoice = null
         voice(Voice.SURPRISE)
-        sfx(if (skin == WizardSkin.AQUA) WizardSfx.AQUA_DROPS else WizardSfx.CLOUD_BREAK)
+        sfx(if (skin.look == WizardLook.AQUA) WizardSfx.AQUA_DROPS else WizardSfx.CLOUD_BREAK)
     }
 
     /** Topo da torre (tela) onde o mago vai pousar; chamado todo frame durante a queda. */
     fun updateLanding(x: Float, y: Float) {
         if (phase != Phase.FALLEN) return
         landX = x; landY = y
+    }
+
+    /**
+     * Duelo 1v1, vencedor: para de passear, carrega energia no cajado e dispara o golpe final
+     * (visual próprio de cada skin) em [targetX]/[targetY]. [onImpact] é chamado UMA vez, no
+     * impacto. Sem como animar (mago fora de cena), o impacto acontece na hora.
+     */
+    fun finaleAttack(targetX: Float, targetY: Float, onImpact: () -> Unit) {
+        if (!placed || phase == Phase.HIDDEN) { onImpact(); return }
+        clearForFinale()
+        phase = Phase.FINALE
+        t = 0f
+        finT = 0f
+        finStage = 0
+        finTargetX = targetX; finTargetY = targetY
+        finDir = if (targetX >= x) 1f else -1f
+        finTrailN = 0
+        onFinaleImpact = onImpact
+        pickAction(Action.FLOAT, 6f)
+        voice(Voice.EFFORT)
+        sfx(WizardSfx.FINALE_CHARGE)
+    }
+
+    /** Alvo do golpe (o rival pode se mexer um pouco enquanto a energia carrega). */
+    fun retargetFinale(targetX: Float, targetY: Float) {
+        if (phase != Phase.FINALE || finStage >= 2) return
+        finTargetX = targetX; finTargetY = targetY
+    }
+
+    /** Duelo 1v1, derrotado: fica tenso esperando o golpe (sem passear). */
+    fun braceForFinale() {
+        if (!placed || phase == Phase.HIDDEN) return
+        clearForFinale()
+        if (phase != Phase.MASCOT && phase != Phase.RETURNING) { phase = Phase.RETURNING; t = 0f }
+        pickAction(Action.WORRIED, 6f)
+        voice(Voice.TENSION)
+    }
+
+    /**
+     * Duelo 1v1, derrotado: atingido pelo golpe vindo de [fromX]. Reage ao impacto, a nuvem se
+     * desfaz e ele cai girando para fora da área visível (abaixo de [floorY]), sumindo em
+     * partículas. [onGone] é chamado UMA vez, quando ele sai de cena.
+     */
+    fun knockOut(fromX: Float, floorY: Float, onGone: () -> Unit) {
+        if (!placed || phase == Phase.HIDDEN) { onGone(); return }
+        if (phase == Phase.KNOCKED) return
+        clearForFinale()
+        phase = Phase.KNOCKED
+        t = 0f
+        koT = 0f
+        koStage = 0
+        koDone = false
+        koDir = if (x >= fromX) 1f else -1f
+        koFloorY = floorY
+        oldCloudX = x; oldCloudY = y
+        vx = koDir * 90f * scale; vy = -60f * scale
+        spin = 0f; spinVel = 0f
+        bodyAlpha = 1f
+        onKnockedOut = onGone
+        voice(Voice.HURT)
+        burst(headScreenX, headScreenY, 14, 8f * scale)
+    }
+
+    /** Tela de resultado: o derrotado volta, com um "puf", para a faixa do resultado. */
+    fun reappear() {
+        if (phase != Phase.KNOCKED) return
+        phase = Phase.MASCOT
+        t = 0f
+        koDone = false
+        onKnockedOut = null
+        spin = 0f; spinVel = 0f; bodyAlpha = 1f
+        x = homeX; y = homeY; scale = homeScale
+        vx = 0f; vy = 0f
+        patrolTarget = x
+        cloudPuffs(x, y - 120f * scale, 10)
+        burst(x, y - 160f * scale, 12, 5f * scale)
+        mountFx()
+    }
+
+    /** Cancela tudo que estiver em andamento antes da finalização (cartas, queda, conjuração). */
+    private fun clearForFinale() {
+        cancelConjure()
+        if (phase == Phase.FALLEN) { onRecovered = null; fallT = 0f }
+        currentCards = emptyList()
+        onSpellComplete = null
+        spellType = null
+        hostileCast = false
+        orbLaunched = false
+        laughAfterImpact = -1f
+        queuedVoice = null
+        if (phase == Phase.PRESENTING || phase == Phase.CASTING || phase == Phase.FALLEN) {
+            phase = Phase.RETURNING
+            t = 0f
+        }
     }
 
     /** Troca de skin na vitrine: reação de apresentação. */
@@ -452,6 +620,8 @@ class Wizard {
         burst(x, y - 200f * scale, 26, 8f * scale)
         burst(tipScreenX, tipScreenY, 10, 6f * scale)
         voice(Voice.INTRO)
+        victoryFx()
+        mountFx()
     }
 
     /** Vitrine: o mago demonstra sua magia característica (prévia dos efeitos). */
@@ -538,6 +708,18 @@ class Wizard {
 
     /** Nova partida: cancela qualquer evento pendente, mas o mago continua presente. */
     fun onNewGame() {
+        if (phase == Phase.FINALE || phase == Phase.KNOCKED) {
+            // partida reiniciada/abandonada durante a finalização: volta ao normal sem callbacks
+            onFinaleImpact = null
+            onKnockedOut = null
+            if (phase == Phase.KNOCKED) { x = homeX; y = homeY; scale = homeScale }
+            spin = 0f; spinVel = 0f; bodyAlpha = 1f
+            koDone = false
+            phase = Phase.RETURNING
+            t = 0f
+            vx = 0f; vy = 0f
+        }
+        finImpactT = -1f
         if (phase == Phase.FALLEN) {
             // partida acabou/reiniciou no meio da queda: volta para a nuvem sem chamar o callback
             onRecovered = null
@@ -614,6 +796,8 @@ class Wizard {
             }
             Phase.CASTING -> updateCasting(dt)
             Phase.FALLEN -> updateFall(dt)
+            Phase.FINALE -> updateFinale(dt)
+            Phase.KNOCKED -> updateKnocked(dt)
             Phase.RETURNING -> {
                 val dist = hypot(x - patrolTarget, y - homeY)
                 if (t > 0.5f && dist < 4f * scale && abs(vy) < 30f * scale) {
@@ -627,6 +811,12 @@ class Wizard {
         if (impactT >= 0f) {
             impactT += dt
             if (impactT > 1.3f) impactT = -1f
+        }
+        if (mountT >= 0f) { mountT += dt; if (mountT > MOUNT_TIME) mountT = -1f }
+        if (rainbowArcT >= 0f) { rainbowArcT += dt; if (rainbowArcT > RAINBOW_ARC_TIME) rainbowArcT = -1f }
+        if (finImpactT >= 0f) {
+            finImpactT += dt
+            if (finImpactT > FIN_IMPACT_LIFE) finImpactT = -1f
         }
         if (laughAfterImpact >= 0f) {
             laughAfterImpact -= dt
@@ -648,31 +838,42 @@ class Wizard {
         updateBlink(dt)
         buildTargetPose()
         // a conjuração é um gesto rápido: a pose acompanha mais depressa
-        pose.approach(target, 1f - exp(-(if (conjureT >= 0f || phase == Phase.FALLEN) 24f else 9f) * dt))
+        val rate = when {
+            conjureT >= 0f || phase == Phase.FALLEN || phase == Phase.KNOCKED -> 24f
+            phase == Phase.FINALE -> 14f
+            else -> 9f
+        }
+        pose.approach(target, 1f - exp(-rate * dt))
         computeGeometry()
         updateEmitters()
         updateParticles()
     }
 
     /** Pesos das ações espontâneas por personalidade. */
-    private fun idleWeights(): Array<Pair<Action, Float>> = when (skin) {
-        WizardSkin.RED -> arrayOf(
+    private fun idleWeights(): Array<Pair<Action, Float>> = when (skin.look) {
+        // Arco-íris: festeiro e sonhador — comemora, acena e brinca de magia o tempo todo
+        WizardLook.RAINBOW -> arrayOf(
+            Action.DRIFT to 2.2f, Action.LIE_DOWN to 1.2f, Action.SIT to 1.0f, Action.LOOK_AT_PLAYER to 1.6f,
+            Action.LOOK_AROUND to 1.2f, Action.STAFF_FIDDLE to 1.3f, Action.MINI_MAGIC to 2.4f, Action.LAUGH to 1.8f,
+            Action.ARM_WAVE to 1.8f, Action.CELEBRATE to 1.4f, Action.THINK to 0.4f, Action.FLOAT to 1.2f
+        )
+        WizardLook.RED -> arrayOf(
             Action.DRIFT to 3.0f, Action.LIE_DOWN to 0.7f, Action.SIT to 1.1f, Action.LOOK_AT_PLAYER to 1.4f,
             Action.LOOK_AROUND to 1.2f, Action.STAFF_FIDDLE to 1.6f, Action.MINI_MAGIC to 1.9f, Action.LAUGH to 1.6f,
             Action.ARM_WAVE to 1.8f, Action.CELEBRATE to 0.9f, Action.THINK to 0.3f, Action.FLOAT to 1.0f
         )
-        WizardSkin.BLUE -> arrayOf(
+        WizardLook.BLUE -> arrayOf(
             Action.DRIFT to 1.6f, Action.LIE_DOWN to 1.0f, Action.SIT to 2.0f, Action.LOOK_AT_PLAYER to 1.4f,
             Action.LOOK_AROUND to 1.9f, Action.STAFF_FIDDLE to 1.8f, Action.MINI_MAGIC to 1.6f, Action.LAUGH to 0.5f,
             Action.ARM_WAVE to 0.6f, Action.CELEBRATE to 0.3f, Action.THINK to 2.4f, Action.FLOAT to 1.6f
         )
-        WizardSkin.PURPLE -> arrayOf(
+        WizardLook.PURPLE -> arrayOf(
             Action.DRIFT to 2.4f, Action.LIE_DOWN to 1.8f, Action.SIT to 1.4f, Action.LOOK_AT_PLAYER to 1.6f,
             Action.LOOK_AROUND to 1.5f, Action.STAFF_FIDDLE to 1.2f, Action.MINI_MAGIC to 2.3f, Action.LAUGH to 2.0f,
             Action.ARM_WAVE to 1.0f, Action.CELEBRATE to 0.5f, Action.THINK to 0.6f, Action.FLOAT to 1.0f
         )
         // Maré: sereno, flutua e brinca com a água; de vez em quando, uma onda de animação
-        WizardSkin.AQUA -> arrayOf(
+        WizardLook.AQUA -> arrayOf(
             Action.DRIFT to 2.2f, Action.LIE_DOWN to 1.2f, Action.SIT to 1.3f, Action.LOOK_AT_PLAYER to 1.3f,
             Action.LOOK_AROUND to 1.4f, Action.STAFF_FIDDLE to 1.4f, Action.MINI_MAGIC to 2.6f, Action.LAUGH to 1.1f,
             Action.ARM_WAVE to 1.0f, Action.CELEBRATE to 0.6f, Action.THINK to 0.9f, Action.FLOAT to 2.2f
@@ -700,7 +901,7 @@ class Wizard {
             chosen
         }
         // ritmo: Brasa é inquieto, Cobalto é calmo
-        val pace = when (skin) { WizardSkin.RED -> 0.8f; WizardSkin.BLUE -> 1.2f; else -> 1f }
+        val pace = when (skin.look) { WizardLook.RED -> 0.8f; WizardLook.BLUE -> 1.2f; else -> 1f }
         val d = pace * when (next) {
             Action.FLOAT -> 2.2f + Random.nextFloat() * 2.6f
             Action.DRIFT -> 4f + Random.nextFloat() * 3f
@@ -787,6 +988,10 @@ class Wizard {
             moveFallen(dt)
             return
         }
+        if (phase == Phase.KNOCKED) {
+            moveKnocked(dt)
+            return
+        }
         var tx: Float
         var ty: Float
         val ts: Float
@@ -794,6 +999,14 @@ class Wizard {
             Phase.PRESENTING, Phase.CASTING -> {
                 tx = stageX; ty = stageY; ts = stageScale
                 ty += sin(clock * 1.6f) * 6f * scale
+            }
+            Phase.FINALE -> {
+                // para no lugar e sobe um pouco enquanto a energia cresce; recua no disparo
+                val charge = smoothstep(0f, FIN_CHARGE_END, finT)
+                val recoil = if (finStage >= 1) (1f - smoothstep(FIN_CHARGE_END, FIN_CHARGE_END + 0.45f, finT)) else 0f
+                tx = x - finDir * recoil * 3f * scale
+                ty = homeY - (34f * charge - 10f * recoil) * homeScale
+                ts = homeScale
             }
             else -> {
                 val lo = homeX - roomLeft
@@ -806,12 +1019,12 @@ class Wizard {
                     updatePatrol(dt, lo, hi)
                     val travel = (abs(vx) / (PATROL_SPEED * homeScale)).coerceIn(0f, 1f)
                     // flutuação: Arteiro balança mais (vai-e-vem travesso), Cobalto é sereno
-                    val amp = when (skin) { WizardSkin.PURPLE -> 1.35f; WizardSkin.BLUE -> 0.8f; else -> 1f }
+                    val amp = when (skin.look) { WizardLook.PURPLE -> 1.35f; WizardLook.BLUE -> 0.8f; else -> 1f }
                     ty += (sin(clock * 1.3f) * 7f * amp + sin(clock * 0.53f + 0.7f) * 5f - travel * 12f) * homeScale
                 }
             }
         }
-        val k = if (phase == Phase.RETURNING) 9f else 14f
+        val k = when (phase) { Phase.RETURNING -> 9f; Phase.FINALE -> 10f; else -> 14f }
         val c = 2f * kotlin.math.sqrt(k)
         if (phase != Phase.MASCOT) {
             vx += ((tx - x) * k - vx * c) * dt
@@ -842,7 +1055,7 @@ class Wizard {
             Action.CELEBRATE, Action.SURPRISED, Action.SAD, Action.WORRIED, Action.RELIEF -> 0.2f
             else -> 0f
         }
-        val personality = when (skin) { WizardSkin.RED -> 1.25f; WizardSkin.BLUE -> 0.8f; else -> 1f }
+        val personality = when (skin.look) { WizardLook.RED -> 1.25f; WizardLook.BLUE -> 0.8f; else -> 1f }
         if (abs(patrolTarget - x) < 8f * homeScale) {
             patrolPause -= dt
             if (patrolPause <= 0f) choosePatrolTarget(lo, hi)
@@ -913,11 +1126,12 @@ class Wizard {
         val o = target
         o.neutral()
         // expressão de repouso de cada personalidade
-        when (skin) {
-            WizardSkin.RED -> { o.anger = 0.12f; o.smile = 0.75f; o.eyeWide = 1.04f }
-            WizardSkin.BLUE -> { o.lid = 0.32f; o.smile = 0.55f }
-            WizardSkin.PURPLE -> { o.smirk = 0.8f; o.smile = 0.7f; o.lid = 0.26f }
-            WizardSkin.AQUA -> { o.lid = 0.18f; o.smile = 0.65f }
+        when (skin.look) {
+            WizardLook.RAINBOW -> { o.smile = 0.9f; o.eyeWide = 1.05f; o.lid = 0.1f }
+            WizardLook.RED -> { o.anger = 0.12f; o.smile = 0.75f; o.eyeWide = 1.04f }
+            WizardLook.BLUE -> { o.lid = 0.32f; o.smile = 0.55f }
+            WizardLook.PURPLE -> { o.smirk = 0.8f; o.smile = 0.7f; o.lid = 0.26f }
+            WizardLook.AQUA -> { o.lid = 0.18f; o.smile = 0.65f }
         }
         when (phase) {
             Phase.PRESENTING -> {
@@ -963,6 +1177,8 @@ class Wizard {
                 }
             }
             Phase.FALLEN -> applyFallPose(o)
+            Phase.FINALE -> applyFinalePose(o)
+            Phase.KNOCKED -> applyKnockedPose(o)
             Phase.RETURNING -> {
                 if (action == Action.TAUNT) applyAction(o) else {
                     o.smile = 0.8f; o.lookX = 0f; o.lookY = 0.4f
@@ -991,8 +1207,8 @@ class Wizard {
                 o.lookX = (o.lookX + vx / (scale * 120f)).coerceIn(-1f, 1f)
                 o.smile = 0.85f; o.mouthOpen = 0.2f * env
                 // Brasa passeia de braço erguido; Arteiro balança a cabeça
-                if (skin == WizardSkin.RED) { o.lArm = 1.95f - 3.9f * env * 0.55f }
-                if (skin == WizardSkin.PURPLE) o.headTilt = sin(clock * 3f) * 6f * env
+                if (skin.look == WizardLook.RED) { o.lArm = 1.95f - 3.9f * env * 0.55f }
+                if (skin.look == WizardLook.PURPLE) o.headTilt = sin(clock * 3f) * 6f * env
             }
             Action.LOOK_AROUND -> {
                 val side = if (((actionT * 0.85f).toInt() % 2) == 0) -1f else 1f
@@ -1011,7 +1227,7 @@ class Wizard {
             Action.LOOK_AT_PLAYER -> {
                 o.lookX = 0f; o.lookY = 0.1f; o.eyeWide = 1.12f; o.headTilt = 7f * env
                 o.smile = 0.95f; o.brow = 0.3f; o.lid *= 0.4f
-                if (skin == WizardSkin.PURPLE) o.smirk = 1f
+                if (skin.look == WizardLook.PURPLE) o.smirk = 1f
             }
             Action.STAFF_FIDDLE -> {
                 o.fiddle = env; o.lookX = 0.85f; o.lookY = -0.75f; o.brow = 0.35f
@@ -1074,7 +1290,7 @@ class Wizard {
                 o.anger = env; o.smile = -0.45f; o.eyeOpen = 0.8f; o.smirk = 0f; o.lid = 0f
                 o.lArm = 0.3f; o.rArm = 2.85f; o.staff = -1.75f
                 o.tilt = sin(actionT * 14f) * 1.5f * env; o.bodyDy = -3f * env; o.glow = 1.4f
-                if (skin == WizardSkin.RED) { o.bodyDy -= abs(sin(actionT * 9f)) * 8f * env; o.mouthOpen = 0.4f * env }
+                if (skin.look == WizardLook.RED) { o.bodyDy -= abs(sin(actionT * 9f)) * 8f * env; o.mouthOpen = 0.4f * env }
                 lookAtTarget(o)
             }
             Action.TAUNT -> {
@@ -1086,13 +1302,520 @@ class Wizard {
         }
     }
 
+    // ================================================================ finalização do duelo (1v1)
+
+    /** Vencedor: carga → disparo → voo do projétil → impacto → comemoração. */
+    private fun updateFinale(dt: Float) {
+        finT += dt
+        if (finStage == 0 && finT >= FIN_CHARGE_END) {
+            // dispara: o golpe sai da ponta do cajado
+            finStage = 1
+            finStartX = tipScreenX; finStartY = tipScreenY
+            finX = finStartX; finY = finStartY
+            finTrailN = 0
+            sfx(WizardSfx.FINALE_LAUNCH)
+            voice(Voice.CAST)
+            burst(tipScreenX, tipScreenY, 24, 11f * scale)
+        }
+        if (finStage == 1) {
+            val p = ((finT - FIN_CHARGE_END) / (FIN_FLIGHT_END - FIN_CHARGE_END)).coerceIn(0f, 1f)
+            finalePosition(p)
+            for (i in finTrailX.size - 1 downTo 1) { finTrailX[i] = finTrailX[i - 1]; finTrailY[i] = finTrailY[i - 1] }
+            finTrailX[0] = finX; finTrailY[0] = finY
+            if (finTrailN < finTrailX.size) finTrailN++
+            if (finT >= FIN_FLIGHT_END) {
+                finStage = 2
+                finImpactT = 0f
+                finImpactX = finTargetX; finImpactY = finTargetY
+                impactParticles(finImpactX, finImpactY)
+                sfx(if (skin.look == WizardLook.AQUA) WizardSfx.FINALE_WAVE else WizardSfx.FINALE_IMPACT)
+                val cb = onFinaleImpact
+                onFinaleImpact = null
+                cb?.invoke()
+            }
+        }
+        if (finStage == 2 && finT >= FIN_CELEBRATE_AT) {
+            phase = Phase.MASCOT
+            t = 0f
+            vx = 0f
+            patrolTarget = x
+            pickAction(Action.CELEBRATE, 3.5f)
+            voice(Voice.CHEER)
+            burst(x, y - 330f * scale, 18, 7f * scale)
+        }
+    }
+
+    /** Trajetória do golpe (0..1): acelera ao sair do cajado; cada skin tem o seu caminho. */
+    private fun finalePosition(p: Float) {
+        val e = p * (0.35f + 0.65f * p)
+        val sx = finStartX; val sy = finStartY
+        val ex = finTargetX; val ey = finTargetY
+        val lift = when (skin.look) { WizardLook.AQUA -> -40f; WizardLook.PURPLE -> 180f; else -> 230f } * scale
+        val cx = (sx + ex) * 0.5f
+        val cy = minOf(sy, ey) - lift
+        val a = 1f - e
+        finX = a * a * sx + 2f * a * e * cx + e * e * ex
+        finY = a * a * sy + 2f * a * e * cy + e * e * ey
+        if (skin.look == WizardLook.PURPLE) {
+            // travesso: o golpe vai ziguezagueando até o alvo
+            finY += sin(p * 3f * PI.toFloat()) * 46f * scale * (1f - p)
+        }
+    }
+
+    private fun applyFinalePose(o: Pose) {
+        val q = smoothstep(0f, FIN_CHARGE_END, finT)
+        o.lid = 0f; o.smirk = 0f
+        when (finStage) {
+            0 -> {
+                // concentração: cajado bem alto, a outra mão ajudando a juntar a energia
+                o.rArm = -1.3f; o.staff = -1.52f; o.lArm = -2.45f + 0.2f * q; o.palmMagic = 1f
+                o.glow = 1.2f + 1.4f * q; o.anger = 0.3f + 0.45f * q; o.brow = 0.2f
+                o.smile = 0.35f - 0.3f * q; o.mouthOpen = 0.12f + 0.4f * q; o.eyeWide = 1.05f + 0.12f * q
+                o.shiver = 0.15f + 0.75f * q; o.bodyDy = -4f
+                o.lookX = finDir * 0.85f; o.lookY = 0.1f
+            }
+            1 -> {
+                // disparo: corpo inteiro empurra o golpe na direção do rival
+                if (finDir > 0f) { o.rArm = -0.25f; o.staff = -0.6f; o.lArm = 2.6f }
+                else { o.rArm = -2.85f; o.staff = -2.6f; o.lArm = 0.55f }
+                o.lean = 8f * finDir; o.anger = 0.7f; o.mouthOpen = 0.9f; o.smile = 0.2f
+                o.glow = 2f; o.eyeWide = 1.15f
+                val dx = finX - headScreenX
+                val dy = finY - headScreenY
+                val d = hypot(dx, dy).coerceAtLeast(1f)
+                o.lookX = dx / d; o.lookY = dy / d
+            }
+            else -> {
+                // acertou: punho erguido e sorrisão
+                o.bounce = 0.6f; o.lArm = -2.3f; o.rArm = -0.75f; o.staff = -1.05f
+                o.eyeHappy = 1f; o.smile = 1f; o.mouthOpen = 0.8f; o.glow = 1.3f
+            }
+        }
+    }
+
+    private fun emitFinaleParticles() {
+        val s = scale
+        val colors = skin.sparks
+        if (finStage == 0) {
+            // energia convergindo para a ponta do cajado, cada vez mais rápida
+            val q = (finT / FIN_CHARGE_END).coerceIn(0f, 1f)
+            repeat(if (q > 0.5f) 2 else 1) {
+                val a = Random.nextFloat() * 2f * PI.toFloat()
+                val r = (170f - 40f * q) * s
+                val sp = (3.2f + 3f * q) * s
+                spawn(tipScreenX + cos(a) * r, tipScreenY + sin(a) * r, -cos(a) * sp, -sin(a) * sp, colors,
+                    if (skin.look == WizardLook.AQUA && it == 0) 3 else -1)
+            }
+            if (skin.look == WizardLook.RED && Random.nextInt(3) == 0)
+                spawn(x + (Random.nextFloat() - 0.5f) * 220f * s, y + 10f * s, 0f, -2.6f * s, colors, 2)
+        } else if (finStage == 1) {
+            // rastro de cada golpe
+            when (skin.look) {
+                WizardLook.RAINBOW -> {
+                    // cometa arco-íris: faíscas de todas as cores no rastro
+                    spawn(finX, finY, (Random.nextFloat() - 0.5f) * 3f * s, (Random.nextFloat() - 0.5f) * 3f * s, colors, 0)
+                    if (Random.nextInt(2) == 0) spawn(finX, finY, -finDir * 2f * s, -0.6f * s, colors, 1)
+                }
+                WizardLook.RED -> repeat(2) { spawn(finX, finY, (Random.nextFloat() - 0.5f) * 2f * s, (Random.nextFloat() - 0.2f) * -2f * s, colors, 2) }
+                WizardLook.BLUE -> spawn(finX + (Random.nextFloat() - 0.5f) * 30f * s, finY + (Random.nextFloat() - 0.5f) * 30f * s, 0f, 0.6f * s, colors, 0)
+                WizardLook.PURPLE -> spawn(finX, finY, (Random.nextFloat() - 0.5f) * 2f * s, -1f * s, colors, 3)
+                WizardLook.AQUA -> {
+                    spawn(finX - finDir * 60f * s, finY - 40f * s, -finDir * 1.5f * s, -2.5f * s, colors, 4)
+                    if (Random.nextInt(2) == 0) spawn(finX, finY + 20f * s, 0f, -1.4f * s, colors, 3)
+                }
+            }
+        }
+    }
+
+    /** Partículas temáticas do impacto (lançadas pelo vencedor sobre o derrotado). */
+    private fun impactParticles(cx: Float, cy: Float) {
+        val s = scale
+        burst(cx, cy, 30, 13f * s)
+        when (skin.look) {
+            WizardLook.RAINBOW -> {
+                // explosão em anéis coloridos + nuvenzinhas rosadas
+                repeat(24) {
+                    val a = it * (2f * PI.toFloat() / 24f)
+                    val v = (7f + (it % 3) * 2f) * s
+                    spawn(cx, cy, cos(a) * v, sin(a) * v, intArrayOf(skin.sparks[it % skin.sparks.size]), 0)
+                }
+                repeat(5) { spawnPuff(cx, cy, (Random.nextFloat() - 0.5f) * 6f * s, (Random.nextFloat() - 0.6f) * 4f * s, 0xFFFFE1F6.toInt(), (22f + Random.nextFloat() * 18f) * s) }
+            }
+            WizardLook.RED -> repeat(18) {
+                val a = Random.nextFloat() * 2f * PI.toFloat()
+                spawn(cx, cy, cos(a) * 7f * s, sin(a) * 5f * s - 3f * s, skin.sparks, 2)
+            }
+            WizardLook.BLUE -> repeat(14) {
+                val a = it * (PI.toFloat() / 7f)
+                spawn(cx, cy, cos(a) * 9f * s, sin(a) * 9f * s, skin.sparks, 0)
+            }
+            WizardLook.PURPLE -> {
+                repeat(12) { spawn(cx, cy, (Random.nextFloat() - 0.5f) * 10f * s, (Random.nextFloat() - 0.7f) * 9f * s, skin.sparks, 3) }
+                repeat(6) { spawnPuff(cx, cy, (Random.nextFloat() - 0.5f) * 6f * s, (Random.nextFloat() - 0.5f) * 4f * s, 0xFFE3C8FF.toInt(), (24f + Random.nextFloat() * 18f) * s) }
+            }
+            WizardLook.AQUA -> {
+                repeat(22) {
+                    val a = -PI.toFloat() * (0.1f + 0.8f * Random.nextFloat())
+                    val v = (5f + Random.nextFloat() * 7f) * s
+                    spawn(cx, cy + 20f * s, cos(a) * v, sin(a) * v, skin.sparks, 4)
+                }
+                repeat(6) { spawnPuff(cx + (Random.nextFloat() - 0.5f) * 120f * s, cy + 30f * s, (Random.nextFloat() - 0.5f) * 4f * s, -1f * s, 0xFFE8FBFF.toInt(), (22f + Random.nextFloat() * 16f) * s) }
+            }
+        }
+    }
+
+    /** Carga: aura crescendo atrás do mago e energia girando na ponta do cajado. */
+    private fun drawFinaleCharge(canvas: Canvas, behind: Boolean) {
+        if (phase != Phase.FINALE) return
+        val s = scale
+        if (finStage == 0) {
+            val q = (finT / FIN_CHARGE_END).coerceIn(0f, 1f)
+            val pulse = 0.85f + 0.15f * sin(clock * (10f + 14f * q))
+            if (behind) {
+                softGlow(canvas, x, y - 190f * s, (260f + 180f * q) * s * pulse, skin.glow, (60 + 150 * q).toInt())
+                return
+            }
+            val cx = tipScreenX; val cy = tipScreenY
+            softGlow(canvas, cx, cy, (50f + 110f * q) * s * pulse, skin.glow, 235)
+            stroke.shader = null
+            for (i in 0 until 2) {
+                val r = (78f - 34f * q + i * 26f) * s * (1f + 0.08f * sin(clock * 12f + i))
+                stroke.color = withAlpha(skin.sparks[i % skin.sparks.size], (120 + 120 * q).toInt())
+                stroke.strokeWidth = (4f + 3f * q) * s
+                rect.set(cx - r, cy - r, cx + r, cy + r)
+                val rot = clock * (if (i == 0) 260f else -340f)
+                canvas.drawArc(rect, rot, 220f, false, stroke)
+            }
+            // faíscas elétricas de energia acumulada
+            if (q > 0.35f) {
+                stroke.color = withAlpha(Color.WHITE, (230 * q).toInt())
+                stroke.strokeWidth = 3f * s
+                val seed = (clock * 18f).toInt()
+                for (k in 0 until 3) {
+                    val a = ((seed * 37 + k * 71) % 360) * (PI.toFloat() / 180f)
+                    var px0 = cx; var py0 = cy
+                    for (seg in 1..3) {
+                        val rr = (20f + seg * 22f) * s
+                        val jit = (((seed + seg * 13 + k * 5) % 7) - 3) * 0.12f
+                        val px1 = cx + cos(a + jit) * rr
+                        val py1 = cy + sin(a + jit) * rr
+                        canvas.drawLine(px0, py0, px1, py1, stroke)
+                        px0 = px1; py0 = py1
+                    }
+                }
+            }
+            fill.color = withAlpha(Color.WHITE, 245)
+            canvas.drawCircle(cx, cy, (10f + 24f * q) * s * pulse, fill)
+            // raios no fim da carga: o golpe está pronto
+            if (q > 0.7f) {
+                val k = (q - 0.7f) / 0.3f
+                stroke.color = withAlpha(skin.glow, (200 * k).toInt())
+                stroke.strokeWidth = 4f * s
+                for (i in 0 until 8) {
+                    val a = clock * 3f + i * (PI.toFloat() / 4f)
+                    canvas.drawLine(cx + cos(a) * 40f * s, cy + sin(a) * 40f * s, cx + cos(a) * (40f + 90f * k) * s, cy + sin(a) * (40f + 90f * k) * s, stroke)
+                }
+            }
+        } else if (!behind && finStage == 1 && finT < FIN_CHARGE_END + 0.18f) {
+            // clarão de disparo na ponta do cajado
+            val k = 1f - (finT - FIN_CHARGE_END) / 0.18f
+            softGlow(canvas, finStartX, finStartY, 150f * s * (1.4f - k * 0.4f), Color.WHITE, (230 * k).toInt())
+        }
+    }
+
+    /** O golpe em voo: cada skin tem a sua forma. */
+    private fun drawFinaleProjectile(canvas: Canvas) {
+        if (phase != Phase.FINALE || finStage != 1) return
+        val s = scale
+        val col = skin.glow
+        // rastro luminoso
+        for (i in finTrailN - 1 downTo 1) {
+            val k = 1f - i / finTrailN.toFloat()
+            fill.color = withAlpha(if (i % 2 == 0) col else skin.sparks[0], (170 * k).toInt())
+            canvas.drawCircle(finTrailX[i], finTrailY[i], (if (skin.look == WizardLook.AQUA) 30f else 26f) * s * k, fill)
+        }
+        val dx = if (finTrailN > 1) finX - finTrailX[1] else finDir
+        val dy = if (finTrailN > 1) finY - finTrailY[1] else 0f
+        val ang = atan2(dy, dx) * 180f / PI.toFloat()
+        when (skin.look) {
+            WizardLook.RAINBOW -> {
+                // cometa arco-íris: anéis de cor em volta de uma estrela branca
+                softGlow(canvas, finX, finY, 160f * s, 0xFFFFC2F0.toInt(), 235)
+                val cols = skin.sparks
+                for (i in cols.indices.reversed()) {
+                    fill.color = cols[i]
+                    canvas.drawCircle(finX, finY, (26f + i * 9f) * s, fill)
+                }
+                fill.color = Color.WHITE
+                drawStar(canvas, finX, finY, 34f * s, clock * 6f)
+            }
+            WizardLook.RED -> {
+                // bola de fogo com chamas apontando para trás
+                softGlow(canvas, finX, finY, 150f * s, 0xFFFF7A2E.toInt(), 235)
+                canvas.save()
+                canvas.rotate(ang - 90f, finX, finY)
+                fill.color = 0xFFFF5A3C.toInt()
+                drawFlame(canvas, finX, finY - 70f * s, 190f * s, 0f)
+                fill.color = 0xFFFFB13B.toInt()
+                drawFlame(canvas, finX, finY - 50f * s, 140f * s, 1f)
+                fill.color = 0xFFFFF3B0.toInt()
+                drawFlame(canvas, finX, finY - 30f * s, 80f * s, 2f)
+                canvas.restore()
+                fill.color = Color.WHITE
+                canvas.drawCircle(finX, finY, 26f * s, fill)
+            }
+            WizardLook.BLUE -> {
+                // cometa de cristal: estrela girando com cristais em órbita
+                softGlow(canvas, finX, finY, 140f * s, 0xFF7BE8FF.toInt(), 235)
+                fill.color = 0xFFE4F8FF.toInt()
+                drawStar(canvas, finX, finY, 52f * s, clock * 9f)
+                fill.color = Color.WHITE
+                canvas.drawCircle(finX, finY, 16f * s, fill)
+                fill.color = 0xFFA8EEFF.toInt()
+                for (i in 0 until 5) {
+                    val a = clock * 7f + i * (2f * PI.toFloat() / 5f)
+                    drawSparkle(canvas, finX + cos(a) * 74f * s, finY + sin(a) * 74f * s, 16f * s)
+                }
+            }
+            WizardLook.PURPLE -> {
+                // orbe travesso: espirais girando e um brilho que muda de cor
+                softGlow(canvas, finX, finY, 140f * s, 0xFFFF8CE6.toInt(), 235)
+                stroke.shader = null
+                for (i in 0 until 3) {
+                    stroke.color = withAlpha(skin.sparks[i], 235)
+                    stroke.strokeWidth = 7f * s
+                    val r = (34f + i * 16f) * s
+                    rect.set(finX - r, finY - r, finX + r, finY + r)
+                    canvas.drawArc(rect, clock * (420f + i * 90f) * (if (i % 2 == 0) 1f else -1f), 200f, false, stroke)
+                }
+                fill.color = if (sin(clock * 16f) > 0f) 0xFF7CFFCB.toInt() else 0xFFFF8CE6.toInt()
+                canvas.drawCircle(finX, finY, 24f * s, fill)
+                fill.color = Color.WHITE
+                canvas.drawCircle(finX - 7f * s, finY - 7f * s, 9f * s, fill)
+            }
+            WizardLook.AQUA -> {
+                // grande onda: crista de água com espuma, sempre "de pé" e virada para o alvo
+                softGlow(canvas, finX, finY, 170f * s, 0xFF6FE6FF.toInt(), 220)
+                canvas.save()
+                canvas.translate(finX, finY)
+                canvas.scale(finDir * s, s)
+                path2.reset()
+                path2.moveTo(-240f, 60f)
+                path2.cubicTo(-160f, -20f, -50f, -130f, 50f, -100f)
+                path2.cubicTo(120f, -80f, 120f, -10f, 70f, 10f)
+                path2.cubicTo(60f, -30f, 20f, -40f, 0f, -20f)
+                path2.quadTo(-40f, 30f, 20f, 60f)
+                path2.close()
+                fill.color = 0xF01C8FD6.toInt()
+                canvas.drawPath(path2, fill)
+                stroke.shader = null
+                stroke.color = 0xFF0A2140.toInt()
+                stroke.strokeWidth = 5f
+                canvas.drawPath(path2, stroke)
+                // faixa clara interna
+                stroke.color = 0xCC5ACCF5.toInt()
+                stroke.strokeWidth = 16f
+                path.reset()
+                path.moveTo(-180f, 30f)
+                path.cubicTo(-110f, -30f, -30f, -90f, 40f, -78f)
+                canvas.drawPath(path, stroke)
+                // espuma na crista
+                fill.color = Color.WHITE
+                for (i in 0 until 7) {
+                    val k = i / 6f
+                    val fx = -150f + 230f * k
+                    val fy = -40f - 70f * sin(k * PI.toFloat() * 0.9f) + sin(clock * 14f + i) * 5f
+                    canvas.drawCircle(fx, fy, 13f + 6f * sin(clock * 9f + i * 1.7f), fill)
+                }
+                canvas.restore()
+            }
+        }
+    }
+
+    /** Explosão temática no rival + "K.O.!". */
+    private fun drawFinaleImpact(canvas: Canvas) {
+        if (finImpactT < 0f) return
+        val s = scale
+        val p = (finImpactT / FIN_IMPACT_LIFE).coerceIn(0f, 1f)
+        val e = 1f - (1f - p) * (1f - p)
+        val cx = finImpactX; val cy = finImpactY
+        val col = skin.glow
+        // clarão inicial
+        if (p < 0.22f) {
+            val k = 1f - p / 0.22f
+            softGlow(canvas, cx, cy, 260f * s * (0.6f + p * 2f), Color.WHITE, (255 * k).toInt())
+        }
+        // ondas de choque
+        stroke.shader = null
+        stroke.color = withAlpha(col, ((1f - p) * 235).toInt())
+        stroke.strokeWidth = 22f * s * (1f - p) + 1f
+        canvas.drawCircle(cx, cy, (60f + 420f * e) * s, stroke)
+        if (p > 0.08f) {
+            val p2 = ((p - 0.08f) / 0.92f)
+            stroke.color = withAlpha(Color.WHITE, ((1f - p2) * 200).toInt())
+            stroke.strokeWidth = 10f * s * (1f - p2) + 1f
+            canvas.drawCircle(cx, cy, (40f + 300f * (1f - (1f - p2) * (1f - p2))) * s, stroke)
+        }
+        val a = ((1f - p) * 255).toInt()
+        when (skin.look) {
+            WizardLook.RAINBOW -> {
+                // arco-íris se abrindo sobre o alvo
+                stroke.strokeWidth = 12f * s * (1f - p) + 1f
+                val cols = skin.sparks
+                for (i in cols.indices) {
+                    stroke.color = withAlpha(cols[i], a)
+                    val r = (60f + 200f * e + i * 14f) * s
+                    rect.set(cx - r, cy - r, cx + r, cy + r)
+                    canvas.drawArc(rect, 180f, 180f, false, stroke)
+                }
+            }
+            WizardLook.RED -> for (i in 0 until 7) {
+                // bolhas de fogo se expandindo
+                val ang = i * 0.9f
+                val d = 90f * e * s * (0.6f + (i % 3) * 0.3f)
+                val r = (60f + 50f * (i % 2)) * s * (0.5f + e)
+                softGlow(canvas, cx + cos(ang) * d, cy + sin(ang) * d * 0.7f, r, if (i % 2 == 0) 0xFFFF7A2E.toInt() else 0xFFFFD34A.toInt(), a)
+            }
+            WizardLook.BLUE -> {
+                // espinhos de cristal irradiando
+                stroke.color = withAlpha(0xFFE4F8FF.toInt(), a)
+                stroke.strokeWidth = 9f * s * (1f - p) + 1f
+                for (i in 0 until 10) {
+                    val ang = i * (PI.toFloat() / 5f) + 0.2f
+                    val r0 = 40f * s
+                    val r1 = (80f + 240f * e) * s * (if (i % 2 == 0) 1f else 0.7f)
+                    canvas.drawLine(cx + cos(ang) * r0, cy + sin(ang) * r0, cx + cos(ang) * r1, cy + sin(ang) * r1, stroke)
+                }
+                fill.color = withAlpha(Color.WHITE, a)
+                drawStar(canvas, cx, cy, 70f * s * (1f - p * 0.5f), p * 4f)
+            }
+            WizardLook.PURPLE -> {
+                // redemoinho de magia travessa
+                stroke.strokeWidth = 8f * s * (1f - p) + 1f
+                for (i in 0 until 3) {
+                    stroke.color = withAlpha(skin.sparks[i], a)
+                    val r = (50f + 120f * e + i * 30f) * s
+                    rect.set(cx - r, cy - r, cx + r, cy + r)
+                    canvas.drawArc(rect, p * 720f + i * 120f, 160f, false, stroke)
+                }
+            }
+            WizardLook.AQUA -> {
+                // coroa de água: gotas subindo em leque
+                fill.color = withAlpha(0xFF6FE6FF.toInt(), a)
+                for (i in 0 until 11) {
+                    val k = i / 10f
+                    val ang = PI.toFloat() * (1.1f + 0.8f * k)
+                    val d = (60f + 260f * e) * s
+                    val gx = cx + cos(ang) * d
+                    val gy = cy + 30f * s + sin(ang) * d * 1.1f + 260f * s * p * p
+                    dropPath(path2, gx, gy, 16f * s * (1f - p * 0.5f))
+                    canvas.drawPath(path2, fill)
+                }
+                rect.set(cx - 240f * s * e, cy + 20f * s, cx + 240f * s * e, cy + 70f * s)
+                stroke.color = withAlpha(Color.WHITE, a)
+                stroke.strokeWidth = 7f * s
+                canvas.drawOval(rect, stroke)
+            }
+        }
+        // K.O.!
+        val tp = (finImpactT / 0.18f).coerceIn(0f, 1f)
+        val pop = 0.4f + 0.75f * easeOutBack(tp)
+        val ta = if (p < 0.7f) 255 else ((1f - (p - 0.7f) / 0.3f) * 255f).toInt()
+        canvas.save()
+        canvas.scale(pop, pop, cx, cy - 180f * s)
+        canvas.rotate(-8f, cx, cy - 180f * s)
+        textPaint.textSize = 120f * s
+        textPaint.color = withAlpha(0xFF1D0A45.toInt(), ta)
+        canvas.drawText("K.O.!", cx + 6f * s, cy - 150f * s + 8f * s, textPaint)
+        textPaint.color = withAlpha(0xFFFFE27A.toInt(), ta)
+        canvas.drawText("K.O.!", cx, cy - 150f * s, textPaint)
+        canvas.restore()
+    }
+
+    /** Derrotado: reação ao golpe → nuvem se desfaz → queda girando para fora do mapa. */
+    private fun updateKnocked(dt: Float) {
+        koT += dt
+        if (koStage == 0 && koT >= KO_HIT_END) {
+            koStage = 1
+            sfx(if (skin.look == WizardLook.AQUA) WizardSfx.AQUA_DROPS else WizardSfx.CLOUD_BREAK)
+            sfx(WizardSfx.KO_FALL)
+            voice(Voice.LOSE)
+            cloudPuffs(oldCloudX, oldCloudY, 18)
+            vx = koDir * 250f * scale
+            vy = -540f * scale
+            spinVel = koDir * (380f + Random.nextFloat() * 120f)
+        }
+        val gone = y - 500f * scale > koFloorY
+        if (!koDone && (gone || koT > KO_MAX)) {
+            koDone = true
+            if (!gone) {
+                // ainda visível no fim do tempo: some num "puf" de fumaça e brilho
+                cloudPuffs(x, y - 160f * scale, 12)
+                burst(x, y - 160f * scale, 16, 7f * scale)
+            }
+            val cb = onKnockedOut
+            onKnockedOut = null
+            cb?.invoke()
+        }
+    }
+
+    private fun moveKnocked(dt: Float) {
+        if (koDone) return
+        if (koStage == 0) {
+            // tranco do golpe: empurrado para trás, tremendo
+            val q = (koT / KO_HIT_END).coerceIn(0f, 1f)
+            x += vx * dt
+            vx *= exp(-5f * dt)
+            y = oldCloudY - sin(q * PI.toFloat()) * 26f * scale + sin(clock * 70f) * 3f * scale
+            vy = 0f
+        } else {
+            vy += KO_GRAVITY * scale * dt
+            x += vx * dt
+            y += vy * dt
+            spin += spinVel * dt
+        }
+        // vai se desfazendo enquanto cai; se o tempo acabar ainda na tela, termina de sumir
+        bodyAlpha = (1f - 0.3f * smoothstep(0.9f, 1.9f, koT)) * (1f - smoothstep(KO_MAX - 0.6f, KO_MAX, koT))
+        secondaryMotion(dt)
+    }
+
+    private fun applyKnockedPose(o: Pose) {
+        o.lid = 0f; o.smirk = 0f; o.anger = 0f
+        if (koStage == 0) {
+            o.eyeWide = 1.5f; o.brow = 1f; o.mouthO = 1f; o.smile = 0f
+            o.lArm = -2.6f; o.rArm = -0.45f; o.staff = -0.9f; o.hatDroop = 0.8f
+            o.tilt = -14f * koDir; o.bodyDy = -8f; o.glow = 0.2f; o.lookX = -koDir * 0.8f; o.lookY = 0f
+        } else {
+            o.eyeWide = 1.4f; o.brow = 1f; o.mouthOpen = 0.9f; o.mouthO = 0.6f; o.smile = -0.4f
+            o.lArm = -2.1f + sin(clock * 20f) * 0.8f
+            o.rArm = -0.9f + sin(clock * 17f + 1f) * 0.7f
+            o.staff = -1f + sin(clock * 13f) * 0.5f
+            o.flail = 1f; o.hatDroop = 1f; o.glow = 0.2f; o.lookX = 0f; o.lookY = -0.6f
+        }
+    }
+
+    private fun emitKnockedParticles() {
+        if (koDone) return
+        val s = scale
+        if (koStage == 0) {
+            if (Random.nextInt(2) == 0) spawn(headScreenX + (Random.nextFloat() - 0.5f) * 80f * s, headScreenY, 0f, -2f * s, STAR_COLORS, 0)
+            return
+        }
+        // rastro de fumaça e magia se desfazendo
+        if (Random.nextInt(2) == 0)
+            spawnPuff(x + (Random.nextFloat() - 0.5f) * 80f * s, y - (100f + Random.nextFloat() * 160f) * s,
+                0f, -0.8f * s, 0xFFD9D0EE.toInt(), (14f + Random.nextFloat() * 12f) * s)
+        if (Random.nextInt(2) == 0)
+            spawn(x + (Random.nextFloat() - 0.5f) * 200f * s, y - Random.nextFloat() * 300f * s, 0f, -1.6f * s, skin.sparks, 0)
+    }
+
     // ================================================================ queda e volta (1v1)
 
     /** Avança a sequência e dispara sons/partículas na virada de cada etapa. */
     private fun updateFall(dt: Float) {
         fallT += dt
         val ft = fallT
-        val aqua = skin == WizardSkin.AQUA
+        val aqua = skin.look == WizardLook.AQUA
         if (fallStage == 0 && ft >= SHOCK_END) {
             // a nuvem estoura em fiapos e o mago despenca
             fallStage = 1
@@ -1138,6 +1861,7 @@ class Wizard {
         pickAction(Action.RELIEF, 1.8f)
         sfx(WizardSfx.TWINKLE)
         burst(x, y - 60f * scale, 10, 5f * scale)
+        mountFx()
         val cb = onRecovered
         onRecovered = null
         cb?.invoke()
@@ -1242,7 +1966,7 @@ class Wizard {
     private fun emitFallParticles() {
         val ft = fallT
         val s = scale
-        val aqua = skin == WizardSkin.AQUA
+        val aqua = skin.look == WizardLook.AQUA
         when {
             ft < SHOCK_END -> {
                 // a nuvem perdendo estabilidade: fiapos se soltando das bordas
@@ -1292,7 +2016,7 @@ class Wizard {
             spawnPuff(cx + cos(a) * 110f * s, cy + 24f * s + sin(a) * 36f * s, cos(a) * v, sin(a) * v * 0.6f,
                 if (it % 3 == 0) CLOUD_BACK else Color.WHITE, (18f + Random.nextFloat() * 20f) * s)
         }
-        if (skin == WizardSkin.AQUA) repeat(n / 2) {
+        if (skin.look == WizardLook.AQUA) repeat(n / 2) {
             spawn(cx + (Random.nextFloat() - 0.5f) * 200f * s, cy + 40f * s, (Random.nextFloat() - 0.5f) * 3f * s, -2f * s, skin.sparks, 4)
         }
     }
@@ -1361,6 +2085,21 @@ class Wizard {
      */
     private fun drawCloudLayer(canvas: Canvas, front: Boolean) {
         val ps = pose
+        if (phase == Phase.KNOCKED) {
+            // a nuvem do derrotado treme com o golpe e se desfaz onde estava (ele cai sem ela)
+            val fade = 1f - smoothstep(KO_HIT_END - 0.05f, KO_HIT_END + 0.4f, koT)
+            if (fade <= 0.01f) return
+            val shake = sin(clock * 60f) * 10f * (1f - fade * 0.3f)
+            val grow = 1f + 0.5f * (1f - fade)
+            canvas.save()
+            canvas.translate((oldCloudX - x) / scale + shake, (oldCloudY - y) / scale + 30f * (1f - fade))
+            canvas.scale(grow, grow * (0.65f + 0.35f * fade))
+            canvas.saveLayerAlpha(-230f, -120f, 230f, 200f, (255 * fade).toInt())
+            if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
+            canvas.restore()
+            canvas.restore()
+            return
+        }
         if (phase != Phase.FALLEN) {
             canvas.save()
             canvas.translate(0f, bob * 0.55f)
@@ -1403,8 +2142,8 @@ class Wizard {
         return 1f + c3 * q * q * q + c1 * q * q
     }
 
-    private fun staffLen(): Float = when (skin) { WizardSkin.RED -> 118f; WizardSkin.BLUE -> 168f; else -> 150f }
-    private fun staffBack(): Float = when (skin) { WizardSkin.RED -> 34f; WizardSkin.BLUE -> 92f; else -> 70f }
+    private fun staffLen(): Float = when (skin.look) { WizardLook.RED -> 118f; WizardLook.BLUE -> 168f; else -> 150f }
+    private fun staffBack(): Float = when (skin.look) { WizardLook.RED -> 34f; WizardLook.BLUE -> 92f; else -> 70f }
 
     private fun computeGeometry() {
         val ps = pose
@@ -1412,6 +2151,7 @@ class Wizard {
         jump = abs(sin(clock * 8.5f)) * 26f * ps.bounce + abs(sin(clock * 15f)) * 6f * ps.laugh
         if (ps.lie > 0.3f) bob *= 1f - ps.lie
         if (phase == Phase.FALLEN && fallT < CONJURE_END) bob = 0f
+        if (phase == Phase.KNOCKED) bob = 0f
 
         lArmAng = ps.lArm + sin(clock * 9f) * 0.38f * ps.wave + sin(clock * 1.3f) * 0.04f
         rArmAng = ps.rArm + sin(clock * 5f + 1f) * 0.22f * ps.fiddle + sin(clock * 1.1f) * 0.03f
@@ -1446,19 +2186,21 @@ class Wizard {
 
     private fun updateEmitters() {
         if (phase == Phase.FALLEN) emitFallParticles()
+        if (phase == Phase.FINALE) emitFinaleParticles()
+        if (phase == Phase.KNOCKED) emitKnockedParticles()
         val colors = skin.sparks
         val idleRate = if (auraBoost > 0.5f) 9 else 18
         if (phase == Phase.MASCOT && Random.nextInt(idleRate) == 0) {
             emit(tipScreenX, tipScreenY, colors, 2.5f)
         }
         // Brasa solta brasas da varinha; Arteiro, bolhinhas da nuvem
-        if (phase != Phase.HIDDEN && skin == WizardSkin.RED && Random.nextInt(14) == 0) {
+        if (phase != Phase.HIDDEN && skin.look == WizardLook.RED && Random.nextInt(14) == 0) {
             spawn(tipScreenX + (Random.nextFloat() - 0.5f) * 14f * scale, tipScreenY, (Random.nextFloat() - 0.5f) * 1.2f * scale, -2.2f * scale, colors, 2)
         }
-        if (phase != Phase.HIDDEN && skin == WizardSkin.PURPLE && Random.nextInt(24) == 0) {
+        if (phase != Phase.HIDDEN && skin.look == WizardLook.PURPLE && Random.nextInt(24) == 0) {
             spawn(x + (Random.nextFloat() - 0.5f) * 200f * scale, y + 10f * scale, (Random.nextFloat() - 0.5f) * 0.8f * scale, -1.4f * scale, colors, 3)
         }
-        if (phase != Phase.HIDDEN && skin == WizardSkin.AQUA) {
+        if (phase != Phase.HIDDEN && skin.look == WizardLook.AQUA) {
             // bolhas subindo da nuvem e gotinhas pingando do orbe do cajado
             if (Random.nextInt(16) == 0)
                 spawn(x + (Random.nextFloat() - 0.5f) * 220f * scale, y + 14f * scale, (Random.nextFloat() - 0.5f) * 0.6f * scale, -1.2f * scale, colors, 3)
@@ -1489,11 +2231,12 @@ class Wizard {
         spawn(cx, cy, cos(a) * speed * 0.5f * scale, -speed * scale * (0.5f + Random.nextFloat() * 0.5f), colors, -1)
     }
 
-    private fun defaultShape(): Int = when (skin) {
-        WizardSkin.RED -> if (Random.nextInt(3) == 0) 0 else 2
-        WizardSkin.BLUE -> if (Random.nextInt(4) == 0) 1 else 0
-        WizardSkin.PURPLE -> if (Random.nextInt(3) == 0) 3 else 0
-        WizardSkin.AQUA -> when (Random.nextInt(3)) { 0 -> 3; 1 -> 4; else -> 0 }  // bolhas, gotas e brilhos
+    private fun defaultShape(): Int = when (skin.look) {
+        WizardLook.RAINBOW -> if (Random.nextInt(3) == 0) 1 else 0
+        WizardLook.RED -> if (Random.nextInt(3) == 0) 0 else 2
+        WizardLook.BLUE -> if (Random.nextInt(4) == 0) 1 else 0
+        WizardLook.PURPLE -> if (Random.nextInt(3) == 0) 3 else 0
+        WizardLook.AQUA -> when (Random.nextInt(3)) { 0 -> 3; 1 -> 4; else -> 0 }  // bolhas, gotas e brilhos
     }
 
     private fun spawn(cx: Float, cy: Float, vx0: Float, vy0: Float, colors: IntArray, shape: Int) {
@@ -1548,13 +2291,23 @@ class Wizard {
     // ================================================================ desenho
 
     fun draw(canvas: Canvas) {
-        if (phase != Phase.HIDDEN && placed) {
+        if (phase != Phase.HIDDEN && placed && !(phase == Phase.KNOCKED && (koDone || bodyAlpha <= 0.01f))) {
             drawGatherCircle(canvas)
-            drawCharacter(canvas)
+            drawFinaleCharge(canvas, behind = true)
+            if (bodyAlpha < 0.99f) {
+                canvas.saveLayerAlpha(x - 420f * scale, y - 640f * scale, x + 420f * scale, y + 320f * scale, (255 * bodyAlpha).toInt())
+                drawCharacter(canvas)
+                canvas.restore()
+            } else {
+                drawCharacter(canvas)
+            }
+            drawFinaleCharge(canvas, behind = false)
         }
         drawOrb(canvas)
         drawImpact(canvas)
+        drawFinaleProjectile(canvas)
         drawParticles(canvas)
+        drawFinaleImpact(canvas)
     }
 
     private fun drawCharacter(canvas: Canvas) {
@@ -1569,6 +2322,8 @@ class Wizard {
         softGlow(canvas, 0f, -190f, 250f + 40f * auraBoost, skin.glow, auraA)
 
         drawSummonRing(canvas)
+        drawRainbowArc(canvas)
+        drawAura(canvas, behind = true)
         drawCloudLayer(canvas, front = false)
 
         if (ps.anger > 0.05f) {
@@ -1592,6 +2347,8 @@ class Wizard {
 
         if (ps.zzz > 0.05f) drawZzz(canvas, ps.zzz)
         drawOrbitSparkles(canvas)
+        drawAura(canvas, behind = false)
+        drawMountRing(canvas)
         canvas.restore()
     }
 
@@ -1602,6 +2359,7 @@ class Wizard {
         localMatrix.setTranslate(0f, bob + ps.bodyDy + 34f * ps.sit - jump)
         localMatrix.preTranslate(100f * ps.lie, -48f * ps.lie)
         localMatrix.preRotate(-80f * ps.lie + ps.tilt, 0f, -10f)
+        if (spin != 0f) localMatrix.preRotate(spin, 0f, -170f)
         return localMatrix
     }
 
@@ -1641,6 +2399,7 @@ class Wizard {
     // ---------------------------------------------------------------- nuvem
 
     private fun drawCloudBack(canvas: Canvas) {
+        if (cloudStyle == CloudStyle.AURORA) { drawAuroraBack(canvas); return }
         val pulse = 0.75f + 0.25f * sin(clock * 2.4f)
         canvas.save()
         canvas.scale(1f, 0.38f)
@@ -1674,6 +2433,11 @@ class Wizard {
     }
 
     private fun drawCloudFront(canvas: Canvas) {
+        if (cloudStyle == CloudStyle.AURORA) {
+            drawAuroraFront(canvas)
+            if (skin.look == WizardLook.AQUA) drawCloudWater(canvas)
+            return
+        }
         val front = cloudFrontPath()
         fill.shader = null
         fill.color = Color.WHITE
@@ -1704,7 +2468,7 @@ class Wizard {
             fill.color = withAlpha(skin.sparks[i % skin.sparks.size], (220 * tw).toInt())
             drawSparkle(canvas, -70f + i * 70f + sin(clock + i) * 6f, 26f + (i % 2) * 12f, 5f + 4f * tw)
         }
-        if (skin == WizardSkin.AQUA) drawCloudWater(canvas)
+        if (skin.look == WizardLook.AQUA) drawCloudWater(canvas)
     }
 
     /** Nuvem do Maré: faixa de onda na base e gotas que pingam e voltam a se formar. */
@@ -1781,19 +2545,25 @@ class Wizard {
         path.reset()
         path.moveTo(-46f, -156f)
         path.cubicTo(-96f, -120f, -128f + fl * 0.6f, -70f, -134f + fl + wave, -18f)
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // barra em nuvenzinhas
+                path.quadTo(-130f + fl, 6f, -104f + fl * 0.85f, -10f)
+                path.quadTo(-92f + fl * 0.8f, 6f, -76f + fl * 0.7f, -10f)
+                path.quadTo(-66f + fl * 0.65f, 4f, -60f + fl * 0.6f, -18f)
+            }
+            WizardLook.RED -> {
                 // barra em labaredas
                 path.lineTo(-104f + fl, -34f + wave * 0.5f)
                 path.lineTo(-84f + fl * 0.8f, -12f)
                 path.lineTo(-60f + fl * 0.6f, -30f)
             }
-            WizardSkin.BLUE -> path.quadTo(-100f + fl, -4f, -60f + fl * 0.5f, -16f)
-            WizardSkin.PURPLE -> {
+            WizardLook.BLUE -> path.quadTo(-100f + fl, -4f, -60f + fl * 0.5f, -16f)
+            WizardLook.PURPLE -> {
                 path.quadTo(-118f + fl, 2f, -96f + fl * 0.8f, -14f)
                 path.quadTo(-80f + fl * 0.7f, 0f, -60f + fl * 0.6f, -18f)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // barra em ondas que "quebram" para fora
                 path.quadTo(-140f + fl, 4f, -112f + fl * 0.9f, -8f + wave * 0.4f)
                 path.quadTo(-100f + fl * 0.8f, -26f, -86f + fl * 0.8f, -10f)
@@ -1801,17 +2571,22 @@ class Wizard {
             }
         }
         path.lineTo(60f + fl * 0.6f, -18f)
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                path.quadTo(66f + fl * 0.65f, 4f, 76f + fl * 0.7f, -10f)
+                path.quadTo(92f + fl * 0.8f, 6f, 104f + fl * 0.85f, -10f)
+                path.quadTo(130f + fl, 6f, 134f + fl - wave, -18f)
+            }
+            WizardLook.RED -> {
                 path.lineTo(84f + fl * 0.8f, -12f)
                 path.lineTo(104f + fl, -34f - wave * 0.5f)
             }
-            WizardSkin.BLUE -> path.quadTo(100f + fl, -4f, 134f + fl - wave, -18f)
-            WizardSkin.PURPLE -> {
+            WizardLook.BLUE -> path.quadTo(100f + fl, -4f, 134f + fl - wave, -18f)
+            WizardLook.PURPLE -> {
                 path.quadTo(80f + fl * 0.7f, 0f, 96f + fl * 0.8f, -14f)
                 path.quadTo(118f + fl, 2f, 134f + fl - wave, -18f)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 path.quadTo(74f + fl * 0.7f, 4f, 86f + fl * 0.8f, -10f)
                 path.quadTo(100f + fl * 0.8f, -26f, 112f + fl * 0.9f, -8f - wave * 0.4f)
                 path.quadTo(140f + fl, 4f, 134f + fl - wave, -18f)
@@ -1820,14 +2595,15 @@ class Wizard {
         path.lineTo(134f + fl - wave, -18f)
         path.cubicTo(128f + fl * 0.6f, -70f, 96f, -120f, 46f, -156f)
         path.close()
-        inked(canvas, path, s.lining) {
+        inked(canvas, path, if (s.look == WizardLook.RAINBOW) 0xFFF1E4FF.toInt() else s.lining) {
+            if (s.look == WizardLook.RAINBOW) rainbowFabric(canvas, -150f, -170f, 150f, 10f, 120)
             // lado de dentro em sombra
             fill.color = withAlpha(s.ink, 60)
             rect.set(-30f, -170f, 170f, 10f)
             canvas.drawOval(rect, fill)
         }
 
-        if (s == WizardSkin.RED) {
+        if (s.look == WizardLook.RED) {
             // pontas do cachecol tremulando para trás
             val sw = sin(clock * 4.2f) * 8f
             path.reset()
@@ -1843,11 +2619,12 @@ class Wizard {
     private fun drawSock(canvas: Canvas, cx: Float, top: Float, len: Float, alpha: Int) {
         val s = skin
         val a = colorA(s.ink, alpha)
-        val (c1, c2) = when (s) {
-            WizardSkin.RED -> s.ink to s.lining
-            WizardSkin.BLUE -> 0xFFE4EEFF.toInt() to 0xFFE4EEFF.toInt()
-            WizardSkin.PURPLE -> s.ink to s.lining
-            WizardSkin.AQUA -> s.trim to s.lining
+        val (c1, c2) = when (s.look) {
+            WizardLook.RAINBOW -> 0xFFFF8FD0.toInt() to 0xFFFFFFFF.toInt()
+            WizardLook.RED -> s.ink to s.lining
+            WizardLook.BLUE -> 0xFFE4EEFF.toInt() to 0xFFE4EEFF.toInt()
+            WizardLook.PURPLE -> s.ink to s.lining
+            WizardLook.AQUA -> s.trim to s.lining
         }
         val n = 4
         for (i in 0 until n) {
@@ -1864,20 +2641,21 @@ class Wizard {
         if (a <= 0.01f) return
         val s = skin
         val al = (255 * a).toInt()
-        val shoe = when (s) {
-            WizardSkin.RED -> 0xFF5A2A1E.toInt()
-            WizardSkin.BLUE -> 0xFF1F2F70.toInt()
-            WizardSkin.PURPLE -> 0xFF3B1866.toInt()
-            WizardSkin.AQUA -> 0xFF0D4F7E.toInt()
+        val shoe = when (s.look) {
+            WizardLook.RAINBOW -> 0xFF5B3FC4.toInt()
+            WizardLook.RED -> 0xFF5A2A1E.toInt()
+            WizardLook.BLUE -> 0xFF1F2F70.toInt()
+            WizardLook.PURPLE -> 0xFF3B1866.toInt()
+            WizardLook.AQUA -> 0xFF0D4F7E.toInt()
         }
         path.reset()
-        when (s) {
-            WizardSkin.BLUE -> {
+        when (s.look) {
+            WizardLook.BLUE -> {
                 // botinha arredondada
                 rect.set(cx - 22f + side * 4f, cy - 14f, cx + 22f + side * 4f, cy + 10f)
                 path.addRoundRect(rect, 12f, 12f, Path.Direction.CW)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // sapatilha em formato de nadadeira
                 path.moveTo(cx - side * 16f, cy + 10f)
                 path.quadTo(cx - side * 20f, cy - 14f, cx + side * 2f, cy - 12f)
@@ -1888,7 +2666,7 @@ class Wizard {
             }
             else -> {
                 // bico pontudo enrolado (o do Arteiro é bem comprido)
-                val reach = if (s == WizardSkin.PURPLE) 40f else 30f
+                val reach = if (s.look == WizardLook.PURPLE) 40f else 30f
                 path.moveTo(cx - side * 18f, cy + 10f)
                 path.quadTo(cx - side * 22f, cy - 14f, cx, cy - 13f)
                 path.quadTo(cx + side * (reach - 6f), cy - 10f, cx + side * reach, cy - 22f)
@@ -1905,11 +2683,11 @@ class Wizard {
         fill.color = colorA(Color.WHITE, (al * 0.35f).toInt())
         rect.set(cx - 12f, cy - 10f, cx + 4f, cy - 4f)
         canvas.drawOval(rect, fill)
-        if (s == WizardSkin.PURPLE) {
+        if (s.look == WizardLook.PURPLE) {
             fill.color = colorA(s.trim, al)
             canvas.drawCircle(cx + side * 40f, cy - 24f, 5f, fill)
             canvas.drawCircle(cx + side * 40f, cy - 24f, 5f, stroke.apply { strokeWidth = 3f })
-        } else if (s == WizardSkin.RED) {
+        } else if (s.look == WizardLook.RED) {
             fill.color = colorA(s.trim, al)
             rect.set(cx - 6f, cy - 9f, cx + 6f, cy + 1f)
             canvas.drawRoundRect(rect, 2f, 2f, fill)
@@ -1934,8 +2712,16 @@ class Wizard {
         path.moveTo(-50f, -156f)
         path.lineTo(50f, -156f)
         path.quadTo(88f, -96f, 104f, -36f)
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // barra em nuvem: gomos redondos
+                val xs = floatArrayOf(104f, 70f, 35f, 0f, -35f, -70f, -104f)
+                for (i in 1 until xs.size) {
+                    val mx = (xs[i - 1] + xs[i]) / 2f
+                    path.quadTo(mx, 2f, xs[i], -30f)
+                }
+            }
+            WizardLook.RED -> {
                 // barra em chamas (zigue-zague arredondado)
                 val xs = floatArrayOf(104f, 70f, 36f, 0f, -36f, -70f, -104f)
                 for (i in 1 until xs.size) {
@@ -1943,15 +2729,15 @@ class Wizard {
                     path.quadTo(mx + 6f, -12f, xs[i], -32f + (if (i % 2 == 0) 0f else 4f))
                 }
             }
-            WizardSkin.BLUE -> path.quadTo(0f, -12f, -104f, -36f)
-            WizardSkin.PURPLE -> {
+            WizardLook.BLUE -> path.quadTo(0f, -12f, -104f, -36f)
+            WizardLook.PURPLE -> {
                 val xs = floatArrayOf(104f, 62f, 21f, -21f, -62f, -104f)
                 for (i in 1 until xs.size) {
                     val mx = (xs[i - 1] + xs[i]) / 2f
                     path.quadTo(mx, -6f, xs[i], -30f)
                 }
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // barra de ondas com cristas enroladas (balançam devagar)
                 val xs = floatArrayOf(104f, 52f, 0f, -52f, -104f)
                 for (i in 1 until xs.size) {
@@ -1964,8 +2750,9 @@ class Wizard {
         path.quadTo(-88f, -96f, -50f, -156f)
         path.close()
         inked(canvas, path, s.main) {
+            if (s.look == WizardLook.RAINBOW) rainbowFabric(canvas, -130f, -170f, 130f, 0f, 255)
             // sombra do lado direito + luz na borda esquerda
-            fill.color = s.dark
+            fill.color = if (s.look == WizardLook.RAINBOW) withAlpha(s.dark, 90) else s.dark
             path2.reset()
             path2.moveTo(30f, -160f)
             path2.quadTo(54f, -90f, 46f, -10f)
@@ -1973,7 +2760,7 @@ class Wizard {
             path2.lineTo(130f, -160f)
             path2.close()
             canvas.drawPath(path2, fill)
-            fill.color = s.light
+            fill.color = if (s.look == WizardLook.RAINBOW) withAlpha(Color.WHITE, 90) else s.light
             path2.reset()
             path2.moveTo(-52f, -160f)
             path2.quadTo(-92f, -96f, -104f, -30f)
@@ -1992,8 +2779,26 @@ class Wizard {
 
     private fun drawRobeDetails(canvas: Canvas) {
         val s = skin
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // faixa de nuvem na cintura + arco-íris bordado + estrelinhas
+                val cols = s.sparks
+                stroke.strokeWidth = 5f
+                for (i in cols.indices) {
+                    stroke.color = cols[i]
+                    val r = 34f - i * 5f
+                    rect.set(-58f - r, -58f - r, -58f + r, -58f + r)
+                    canvas.drawArc(rect, 200f, 140f, false, stroke)
+                }
+                fill.color = s.lining
+                drawStar(canvas, 56f, -74f, 11f, 0.2f)
+                drawStar(canvas, 30f, -48f, 7f, -0.3f)
+                for (i in 0 until 6) {
+                    val cx = -50f + i * 20f
+                    inkCircle(canvas, cx, -99f + (i % 2) * 2f, 11f, if (i % 2 == 0) Color.WHITE else 0xFFFFE1F6.toInt(), 3f)
+                }
+            }
+            WizardLook.RED -> {
                 // faixa dourada na barra + bordados de chama
                 stroke.color = s.trim
                 stroke.strokeWidth = 7f
@@ -2008,7 +2813,7 @@ class Wizard {
                 canvas.drawRect(rect, fill)
                 inkRoundRect(canvas, -11f, -108f, 11f, -86f, 4f, s.trim)
             }
-            WizardSkin.BLUE -> {
+            WizardLook.BLUE -> {
                 // costura central com botões prateados + constelação bordada
                 stroke.color = s.trim
                 stroke.strokeWidth = 4f
@@ -2029,7 +2834,7 @@ class Wizard {
                 drawSparkle(canvas, 48f, -104f, 5f)
                 drawSparkle(canvas, 66f, -84f, 7f)
             }
-            WizardSkin.PURPLE -> {
+            WizardLook.PURPLE -> {
                 // estrelas e lua menta + remendo costurado
                 fill.color = s.trim
                 drawStar(canvas, -64f, -88f, 11f, -0.2f)
@@ -2048,7 +2853,7 @@ class Wizard {
                 rect.set(-56f, -106f, 56f, -92f)
                 canvas.drawRoundRect(rect, 6f, 6f, fill)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // espuma branca ondulada acima da barra + ondas bordadas + faixa de pérolas
                 stroke.color = s.lining
                 stroke.strokeWidth = 7f
@@ -2079,8 +2884,21 @@ class Wizard {
 
     private fun drawCollar(canvas: Canvas) {
         val s = skin
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // gola de nuvem fofa, cada gomo com um toque de cor
+                for (i in 0 until 6) {
+                    val cx = -50f + i * 20f
+                    val cy = -150f + abs(i - 2.5f) * 2.4f
+                    path.reset()
+                    path.addCircle(cx, cy, 14f, Path.Direction.CW)
+                    inked(canvas, path, Color.WHITE, 4f) {
+                        fill.color = withAlpha(s.sparks[i], 90)
+                        canvas.drawCircle(cx + 3f, cy + 5f, 11f, fill)
+                    }
+                }
+            }
+            WizardLook.RED -> {
                 for (side in intArrayOf(-1, 1)) {
                     path.reset()
                     path.moveTo(side * 8f, -150f)
@@ -2090,7 +2908,7 @@ class Wizard {
                     inked(canvas, path, s.lining, 5f)
                 }
             }
-            WizardSkin.BLUE -> {
+            WizardLook.BLUE -> {
                 path.reset()
                 rect.set(-62f, -172f, 62f, -138f)
                 path.addOval(rect, Path.Direction.CW)
@@ -2100,7 +2918,7 @@ class Wizard {
                     canvas.drawOval(rect, fill)
                 }
             }
-            WizardSkin.PURPLE -> {
+            WizardLook.PURPLE -> {
                 for (i in 0 until 7) {
                     val cx = -54f + i * 18f
                     val cy = -152f + abs(i - 3) * 2f
@@ -2109,7 +2927,7 @@ class Wizard {
                     inked(canvas, path, if (i % 2 == 0) s.lining else s.trim, 4f)
                 }
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // gola em concha (leque com nervuras) + pérola
                 path.reset()
                 path.moveTo(-66f, -146f)
@@ -2161,7 +2979,7 @@ class Wizard {
             canvas.drawPath(path2, fill)
         }
         // punho
-        stroke.color = if (s == WizardSkin.PURPLE) s.lining else s.trim
+        stroke.color = if (s.look == WizardLook.PURPLE) s.lining else s.trim
         stroke.strokeWidth = 7f
         canvas.drawLine(cuffX + nx * 20f, cuffY + ny * 20f, cuffX - nx * 20f, cuffY - ny * 20f, stroke)
         // mão (luvinha redonda + polegar)
@@ -2182,8 +3000,8 @@ class Wizard {
         canvas.translate(staffBotX, staffBotY)
         canvas.rotate(deg)
         path.reset()
-        when (s) {
-            WizardSkin.PURPLE -> {
+        when (s.look) {
+            WizardLook.PURPLE -> {
                 // cajado torto e retorcido
                 path.moveTo(-6f, 0f)
                 var yy = 0f
@@ -2204,21 +3022,30 @@ class Wizard {
                 path.close()
             }
             else -> {
-                val w = if (s == WizardSkin.RED) 6.5f else 5.5f
+                val w = if (s.look == WizardLook.RED) 6.5f else 5.5f
                 rect.set(-w, -len, w, 0f)
                 path.addRoundRect(rect, w, w, Path.Direction.CW)
             }
         }
-        val wood = when (s) {
-            WizardSkin.RED -> 0xFF3A1F1A.toInt()
-            WizardSkin.BLUE -> 0xFFE4EEFF.toInt()
-            WizardSkin.AQUA -> 0xFFF6E7C8.toInt()   // madeira clara de praia
+        val wood = when (s.look) {
+            WizardLook.RED -> 0xFF3A1F1A.toInt()
+            WizardLook.BLUE -> 0xFFE4EEFF.toInt()
+            WizardLook.AQUA -> 0xFFF6E7C8.toInt()   // madeira clara de praia
+            WizardLook.RAINBOW -> Color.WHITE        // cabo de cristal branco com fitas coloridas
             else -> 0xFF6E4630.toInt()
         }
         inked(canvas, path, wood, 4.5f) {
             fill.color = withAlpha(Color.BLACK, 50)
             canvas.drawRect(1f, -len, 14f, 0f, fill)
-            if (s == WizardSkin.AQUA) {
+            if (s.look == WizardLook.RAINBOW) {
+                stroke.strokeWidth = 6f
+                for (i in 0 until 9) {
+                    stroke.color = s.sparks[i % s.sparks.size]
+                    val yy = -len * (0.12f + i * 0.09f)
+                    canvas.drawLine(-8f, yy + 7f, 8f, yy - 7f, stroke)
+                }
+            }
+            if (s.look == WizardLook.AQUA) {
                 // faixas de alga enroladas no cabo
                 stroke.color = s.lining
                 stroke.strokeWidth = 5f
@@ -2229,7 +3056,7 @@ class Wizard {
             }
         }
         // anel perto da mão
-        inkRoundRect(canvas, -9f, -staffBack() - 10f, 9f, -staffBack() + 10f, 4f, if (s == WizardSkin.PURPLE) s.lining else s.trim)
+        inkRoundRect(canvas, -9f, -staffBack() - 10f, 9f, -staffBack() + 10f, 4f, if (s.look == WizardLook.PURPLE) s.lining else s.trim)
         canvas.restore()
 
         val pulse = 0.75f + 0.25f * sin(clock * 4.2f)
@@ -2239,8 +3066,35 @@ class Wizard {
         canvas.save()
         canvas.translate(tipX, tipY)
         canvas.rotate(deg)
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // prisma-estrela com anel arco-íris girando em volta
+                val oy = -30f + sin(clock * 2.8f) * 4f
+                canvas.save()
+                canvas.rotate(clock * 120f, 0f, oy)
+                stroke.strokeWidth = 5f
+                val cols = s.sparks
+                for (i in cols.indices) {
+                    stroke.color = cols[i]
+                    rect.set(-28f, oy - 28f, 28f, oy + 28f)
+                    canvas.drawArc(rect, i * 60f, 50f, false, stroke)
+                }
+                canvas.restore()
+                path.reset()
+                for (i in 0 until 10) {
+                    val r = if (i % 2 == 0) 20f else 9f
+                    val ang = -PI.toFloat() / 2f + i * PI.toFloat() / 5f + sin(clock * 1.5f) * 0.2f
+                    val px2 = cos(ang) * r
+                    val py2 = oy + sin(ang) * r
+                    if (i == 0) path.moveTo(px2, py2) else path.lineTo(px2, py2)
+                }
+                path.close()
+                inked(canvas, path, s.lining, 4f) {
+                    fill.color = Color.WHITE
+                    canvas.drawCircle(-4f, oy - 5f, 5f, fill)
+                }
+            }
+            WizardLook.RED -> {
                 // rubi com chama viva
                 val fl = sin(clock * 14f) * 3f
                 fill.color = 0xFFFF8A1E.toInt()
@@ -2257,7 +3111,7 @@ class Wizard {
                     canvas.drawCircle(-4f, -1f, 5f, fill)
                 }
             }
-            WizardSkin.BLUE -> {
+            WizardLook.BLUE -> {
                 // suporte em lua crescente + cristal flutuante
                 stroke.color = s.ink
                 stroke.strokeWidth = 12f
@@ -2278,8 +3132,8 @@ class Wizard {
                     canvas.drawPath(path2, fill)
                 }
             }
-            WizardSkin.AQUA -> drawWaterOrb(canvas, s)
-            WizardSkin.PURPLE -> {
+            WizardLook.AQUA -> drawWaterOrb(canvas, s)
+            WizardLook.PURPLE -> {
                 // espiral + orbe com redemoinho
                 stroke.color = s.ink
                 stroke.strokeWidth = 10f
@@ -2365,8 +3219,22 @@ class Wizard {
         val cx = lHandX
         val cy = lHandY - 34f + sin(clock * 3f) * 5f
         softGlow(canvas, cx, cy, 44f * a, s.glow, (190 * a).toInt())
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // mini arco-íris pulsando na palma
+                val k = (0.85f + 0.15f * sin(clock * 5f)) * a
+                stroke.strokeWidth = 4.5f
+                val cols = s.sparks
+                for (i in cols.indices) {
+                    stroke.color = withAlpha(cols[i], (240 * a).toInt())
+                    val r = (30f - i * 4.5f) * k
+                    rect.set(cx - r, cy + 6f - r, cx + r, cy + 6f + r)
+                    canvas.drawArc(rect, 180f, 180f, false, stroke)
+                }
+                fill.color = withAlpha(Color.WHITE, (240 * a).toInt())
+                drawSparkle(canvas, cx + 22f * k, cy - 16f * k, 8f * a)
+            }
+            WizardLook.RED -> {
                 // bolinha de fogo pulando na mão
                 val hop = abs(sin(clock * 6f)) * 18f
                 val fl = sin(clock * 16f) * 2f
@@ -2377,7 +3245,7 @@ class Wizard {
                     canvas.drawPath(path2, fill)
                 }
             }
-            WizardSkin.BLUE -> {
+            WizardLook.BLUE -> {
                 // anel de runas girando
                 canvas.save()
                 canvas.translate(cx, cy)
@@ -2394,7 +3262,7 @@ class Wizard {
                 fill.color = withAlpha(Color.WHITE, (240 * a).toInt())
                 drawSparkle(canvas, cx, cy - 4f, 10f * a)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // bolha d'água girando na palma, com gotas em órbita
                 canvas.save()
                 canvas.translate(cx, cy)
@@ -2411,7 +3279,7 @@ class Wizard {
                     canvas.drawPath(path2, fill)
                 }
             }
-            WizardSkin.PURPLE -> {
+            WizardLook.PURPLE -> {
                 // malabares com três orbes
                 for (i in 0 until 3) {
                     val ph = (clock * 1.4f + i / 3f) % 1f
@@ -2464,7 +3332,7 @@ class Wizard {
             shaded.shader = null
             canvas.restore()
         }
-        if (s == WizardSkin.RED) {
+        if (s.look == WizardLook.RED) {
             // sardas
             fill.color = withAlpha(0xFFB5583A.toInt(), 170)
             for (side in intArrayOf(-1, 1)) {
@@ -2477,7 +3345,7 @@ class Wizard {
         drawEyes(canvas)
         drawNose(canvas)
         drawMouth(canvas)
-        if (s == WizardSkin.BLUE) drawBeard(canvas)
+        if (s.look == WizardLook.BLUE) drawBeard(canvas)
         drawFrontHair(canvas)
         if (ps.sweat > 0.05f) drawSweat(canvas, ps.sweat)
 
@@ -2493,13 +3361,13 @@ class Wizard {
         val s = skin
         for (side in intArrayOf(-1, 1)) {
             path.reset()
-            if (s == WizardSkin.PURPLE) {
+            if (s.look == WizardLook.PURPLE) {
                 // orelhas pontudas
                 path.moveTo(side * 70f, -222f)
                 path.quadTo(side * 104f, -226f, side * 120f, -234f)
                 path.quadTo(side * 100f, -196f, side * 70f, -188f)
                 path.close()
-            } else if (s == WizardSkin.AQUA) {
+            } else if (s.look == WizardLook.AQUA) {
                 // orelhas em nadadeira (com raios)
                 path.moveTo(side * 70f, -226f)
                 path.quadTo(side * 100f, -246f, side * 116f, -236f)
@@ -2510,8 +3378,8 @@ class Wizard {
             } else {
                 path.addCircle(side * 78f, -204f, 15f, Path.Direction.CW)
             }
-            inked(canvas, path, if (s == WizardSkin.AQUA) s.lining else s.skinTone, 5f) {
-                fill.color = if (s == WizardSkin.AQUA) withAlpha(s.hairShade, 150) else s.skinShade
+            inked(canvas, path, if (s.look == WizardLook.AQUA) s.lining else s.skinTone, 5f) {
+                fill.color = if (s.look == WizardLook.AQUA) withAlpha(s.hairShade, 150) else s.skinShade
                 canvas.drawCircle(side * 82f, -206f, 7f, fill)
             }
         }
@@ -2519,8 +3387,23 @@ class Wizard {
 
     private fun drawBackHair(canvas: Canvas) {
         val s = skin
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // cabelo de algodão-doce: cachos redondos pelos lados
+                for (side in intArrayOf(-1, 1)) {
+                    for (j in 0 until 3) {
+                        val cx = side * (76f + j * 8f)
+                        val cy = -262f + j * 28f
+                        path.reset()
+                        path.addCircle(cx, cy, 24f - j * 2f, Path.Direction.CW)
+                        inked(canvas, path, s.hair, 5f) {
+                            fill.color = s.hairShade
+                            canvas.drawCircle(cx + side * 6f, cy + 10f, 16f, fill)
+                        }
+                    }
+                }
+            }
+            WizardLook.RED -> {
                 // tufos espetados saindo de baixo do chapéu
                 for (side in intArrayOf(-1, 1)) {
                     path.reset()
@@ -2538,7 +3421,7 @@ class Wizard {
                     }
                 }
             }
-            WizardSkin.BLUE -> {
+            WizardLook.BLUE -> {
                 for (side in intArrayOf(-1, 1)) {
                     path.reset()
                     rect.set(side * 74f - 22f, -266f, side * 74f + 22f, -196f)
@@ -2550,13 +3433,13 @@ class Wizard {
                     }
                 }
             }
-            WizardSkin.PURPLE -> {
+            WizardLook.PURPLE -> {
                 path.reset()
                 rect.set(-96f, -284f, 96f, -176f)
                 path.addRoundRect(rect, 60f, 60f, Path.Direction.CW)
                 inked(canvas, path, s.hair, 5f)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // cabelo de espuma do mar: cachos em onda caindo pelos lados
                 val sw = sin(clock * 2f) * 3f
                 path.reset()
@@ -2579,8 +3462,21 @@ class Wizard {
 
     private fun drawFrontHair(canvas: Canvas) {
         val s = skin
-        when (s) {
-            WizardSkin.RED -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                // franja de cachinhos com mecha colorida
+                for (i in 0 until 5) {
+                    val cx = -52f + i * 26f
+                    val cy = -258f + (i % 2) * 6f
+                    path.reset()
+                    path.addCircle(cx, cy, 17f, Path.Direction.CW)
+                    inked(canvas, path, if (i == 3) 0xFFB8E4FF.toInt() else s.hair, 4.5f) {
+                        fill.color = withAlpha(Color.WHITE, 110)
+                        canvas.drawCircle(cx - 5f, cy - 6f, 6f, fill)
+                    }
+                }
+            }
+            WizardLook.RED -> {
                 // franja espetada
                 path.reset()
                 path.moveTo(-62f, -270f)
@@ -2598,7 +3494,7 @@ class Wizard {
                     canvas.drawRect(-70f, -252f, 70f, -220f, fill)
                 }
             }
-            WizardSkin.PURPLE -> {
+            WizardLook.PURPLE -> {
                 // franja em onda caindo de lado (misteriosa)
                 path.reset()
                 path.moveTo(-70f, -266f)
@@ -2612,7 +3508,7 @@ class Wizard {
                     canvas.drawOval(rect, fill)
                 }
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 // franja em onda com crista enrolada
                 path.reset()
                 path.moveTo(-70f, -268f)
@@ -2767,7 +3663,7 @@ class Wizard {
             val by = ey - 34f - b.coerceAtLeast(0f) * 8f + ps.anger * 5f - asym
             val innerUp = -b.coerceAtMost(0f) * 8f - ps.anger * 12f
             stroke.color = browColor()
-            stroke.strokeWidth = if (s == WizardSkin.RED) 10f else 8f
+            stroke.strokeWidth = if (s.look == WizardLook.RED) 10f else 8f
             val innerX = ex - side * 12f
             val outerX = ex + side * 14f
             path.reset()
@@ -2776,7 +3672,7 @@ class Wizard {
             canvas.drawPath(path, stroke)
         }
 
-        if (s == WizardSkin.BLUE) {
+        if (s.look == WizardLook.BLUE) {
             // óculos redondos com reflexo
             for (side in intArrayOf(-1, 1)) {
                 val ex = side * 30f
@@ -2799,29 +3695,34 @@ class Wizard {
         }
     }
 
-    private fun browColor(): Int = when (skin) {
-        WizardSkin.RED -> 0xFF8A2A14.toInt()
-        WizardSkin.BLUE -> 0xFF7F8CB0.toInt()
-        WizardSkin.PURPLE -> 0xFF29133F.toInt()
-        WizardSkin.AQUA -> 0xFF15707A.toInt()
+    private fun browColor(): Int = when (skin.look) {
+        WizardLook.RAINBOW -> 0xFFC77DDB.toInt()
+        WizardLook.RED -> 0xFF8A2A14.toInt()
+        WizardLook.BLUE -> 0xFF7F8CB0.toInt()
+        WizardLook.PURPLE -> 0xFF29133F.toInt()
+        WizardLook.AQUA -> 0xFF15707A.toInt()
     }
 
     private fun drawNose(canvas: Canvas) {
         val s = skin
         path.reset()
-        when (s) {
-            WizardSkin.RED -> path.addCircle(0f, -184f, 10f, Path.Direction.CW)
-            WizardSkin.BLUE -> {
+        when (s.look) {
+            WizardLook.RAINBOW -> {
+                rect.set(-8f, -190f, 8f, -178f)
+                path.addOval(rect, Path.Direction.CW)
+            }
+            WizardLook.RED -> path.addCircle(0f, -184f, 10f, Path.Direction.CW)
+            WizardLook.BLUE -> {
                 path.moveTo(-4f, -200f)
                 path.quadTo(16f, -184f, 10f, -176f)
                 path.quadTo(0f, -172f, -8f, -178f)
                 path.close()
             }
-            WizardSkin.PURPLE -> {
+            WizardLook.PURPLE -> {
                 rect.set(-8f, -190f, 8f, -178f)
                 path.addOval(rect, Path.Direction.CW)
             }
-            WizardSkin.AQUA -> {
+            WizardLook.AQUA -> {
                 rect.set(-9f, -192f, 9f, -176f)
                 path.addOval(rect, Path.Direction.CW)
             }
@@ -2852,7 +3753,7 @@ class Wizard {
         }
         var open = ps.mouthOpen + abs(sin(clock * 16f)) * 0.25f * ps.laugh
         // sorriso de dentes do Brasa
-        if (s == WizardSkin.RED && ps.smile > 0.7f && open < 0.22f) open = 0.22f
+        if (s.look == WizardLook.RED && ps.smile > 0.7f && open < 0.22f) open = 0.22f
         val sm = ps.smirk
         if (open > 0.15f) {
             val w = 20f + 3f * ps.smile
@@ -2872,7 +3773,7 @@ class Wizard {
                 fill.color = Color.WHITE
                 rect.set(-w, my - 12f, w, my + 3f)
                 canvas.drawRect(rect, fill)
-                if (s == WizardSkin.PURPLE) {
+                if (s.look == WizardLook.PURPLE) {
                     // dentinho de vampiro travesso
                     path2.reset()
                     path2.moveTo(w * 0.35f, my + 2f); path2.lineTo(w * 0.55f, my + 2f); path2.lineTo(w * 0.45f, my + 10f); path2.close()
@@ -2901,11 +3802,12 @@ class Wizard {
     // ---------------------------------------------------------------- chapéus
 
     private fun drawHat(canvas: Canvas) {
-        when (skin) {
-            WizardSkin.RED -> drawHatRed(canvas)
-            WizardSkin.BLUE -> drawHatBlue(canvas)
-            WizardSkin.PURPLE -> drawHatPurple(canvas)
-            WizardSkin.AQUA -> drawHatAqua(canvas)
+        when (skin.look) {
+            WizardLook.RAINBOW -> drawHatRainbow(canvas)
+            WizardLook.RED -> drawHatRed(canvas)
+            WizardLook.BLUE -> drawHatBlue(canvas)
+            WizardLook.PURPLE -> drawHatPurple(canvas)
+            WizardLook.AQUA -> drawHatAqua(canvas)
         }
     }
 
@@ -3158,6 +4060,286 @@ class Wizard {
     }
 
     /** Arteiro: chapéu mole caindo de lado, remendo, faixa menta e guizo balançando. */
+    // ---------------------------------------------------------------- Arco-íris
+
+    /** Tecido arco-íris (diagonal, cores suavizadas), desenhado dentro de um recorte. */
+    private fun rainbowFabric(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, alpha: Int) {
+        val c = skin.sparks
+        val cols = IntArray(c.size) { withAlpha(mixColor(c[it], Color.WHITE, 0.22f), alpha) }
+        fill.color = Color.BLACK
+        fill.shader = LinearGradient(l, t, r * 0.4f, b, cols, null, Shader.TileMode.CLAMP)
+        canvas.drawRect(l, t, r, b, fill)
+        fill.shader = null
+    }
+
+    private fun mixColor(a: Int, b: Int, k: Float): Int = Color.argb(
+        255,
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * k).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * k).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * k).toInt()
+    )
+
+    /** Chapéu do Arco-íris: cone com faixas coloridas, nuvenzinha e estrela na ponta. */
+    private fun drawHatRainbow(canvas: Canvas) {
+        val s = skin
+        val ps = pose
+        val swing = sin(clock * 2.0f) * 8f + hatSway * 1.4f
+        val droop = ps.hatDroop * 26f
+        // aba de trás
+        path.reset()
+        rect.set(-124f, -288f, 124f, -242f)
+        path.addOval(rect, Path.Direction.CW)
+        inked(canvas, path, s.dark)
+
+        val tipX = 22f + swing
+        val tipY = -430f + droop
+        path.reset()
+        path.moveTo(-74f, -262f)
+        path.cubicTo(-66f, -330f, -20f, -390f, tipX, tipY)
+        path.cubicTo(30f + swing * 0.5f, -380f, 70f, -320f, 76f, -262f)
+        path.quadTo(0f, -250f, -74f, -262f)
+        path.close()
+        inked(canvas, path, Color.WHITE) {
+            // faixas do arco-íris, levemente inclinadas
+            val cols = s.sparks
+            val top = tipY - 10f
+            val bot = -250f
+            val step = (bot - top) / cols.size
+            for (i in cols.indices) {
+                fill.color = mixColor(cols[i], Color.WHITE, 0.12f)
+                path2.reset()
+                val y0 = top + i * step
+                path2.moveTo(-140f, y0 + 10f)
+                path2.lineTo(140f, y0 - 10f)
+                path2.lineTo(140f, y0 + step - 10f)
+                path2.lineTo(-140f, y0 + step + 10f)
+                path2.close()
+                canvas.drawPath(path2, fill)
+            }
+            // brilho na lateral
+            fill.color = withAlpha(Color.WHITE, 90)
+            rect.set(-60f, -380f, -24f, -270f)
+            canvas.drawOval(rect, fill)
+        }
+        // faixa dourada com estrelas
+        path.reset()
+        path.moveTo(-90f, -292f); path.quadTo(0f, -280f, 90f, -292f)
+        path.lineTo(90f, -272f); path.quadTo(0f, -258f, -90f, -272f); path.close()
+        inked(canvas, path, s.lining, 4f)
+        fill.color = Color.WHITE
+        drawStar(canvas, -40f, -279f, 7f, 0.2f)
+        drawStar(canvas, 40f, -279f, 7f, -0.2f)
+        drawStar(canvas, 0f, -276f, 9f, 0f)
+
+        // aba da frente
+        path.reset()
+        path.moveTo(-126f, -264f)
+        path.quadTo(-60f, -240f, 0f, -246f)
+        path.quadTo(60f, -240f, 126f, -264f)
+        path.quadTo(0f, -252f, -126f, -264f)
+        path.close()
+        inked(canvas, path, s.dark, 5f)
+
+        // nuvenzinha na ponta com estrela pulando
+        for (i in 0 until 3) {
+            val cx = tipX - 16f + i * 16f
+            val cy = tipY + 4f - (if (i == 1) 8f else 0f)
+            path.reset()
+            path.addCircle(cx, cy, if (i == 1) 15f else 11f, Path.Direction.CW)
+            inked(canvas, path, Color.WHITE, 4f)
+        }
+        val hop = abs(sin(clock * 3.2f)) * 12f
+        path.reset()
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) 15f else 6.5f
+            val ang = -PI.toFloat() / 2f + i * PI.toFloat() / 5f
+            val px2 = tipX + cos(ang) * r
+            val py2 = tipY - 26f - hop + sin(ang) * r
+            if (i == 0) path.moveTo(px2, py2) else path.lineTo(px2, py2)
+        }
+        path.close()
+        inked(canvas, path, s.lining, 4f)
+        fill.color = withAlpha(Color.WHITE, (160 + 90 * sin(clock * 5f)).toInt().coerceIn(0, 255))
+        drawSparkle(canvas, tipX + 22f, tipY - 40f - hop, 6f)
+    }
+
+    /** Vitória do Arco-íris: um arco-íris se abre atrás do mago e some devagar. */
+    private fun drawRainbowArc(canvas: Canvas) {
+        if (rainbowArcT < 0f) return
+        val p = rainbowArcT / RAINBOW_ARC_TIME
+        val grow = smoothstep(0f, 0.3f, p)
+        val a = (1f - smoothstep(0.6f, 1f, p)) * 0.9f
+        val cols = skin.sparks
+        stroke.shader = null
+        stroke.strokeWidth = 16f
+        for (i in cols.indices) {
+            stroke.color = withAlpha(cols[i], (230 * a).toInt())
+            val r = (250f - i * 16f) * (0.4f + 0.6f * grow)
+            rect.set(-r, -170f - r, r, -170f + r)
+            canvas.drawArc(rect, 180f, 180f * grow, false, stroke)
+        }
+        // nuvenzinhas nas pontas
+        for (side in intArrayOf(-1, 1)) {
+            val cx = side * 205f * (0.4f + 0.6f * grow)
+            for (j in 0 until 3) {
+                fill.color = withAlpha(Color.WHITE, (240 * a).toInt())
+                canvas.drawCircle(cx + (j - 1) * 22f, -170f - (if (j == 1) 12f else 0f), if (j == 1) 22f else 17f, fill)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Nuvem Rosa e Roxa
+
+    private fun drawAuroraBack(canvas: Canvas) {
+        // halo pulsante (suave) sob a nuvem
+        val pulse = 0.7f + 0.3f * sin(clock * 2.2f)
+        canvas.save()
+        canvas.scale(1f, 0.42f)
+        softGlow(canvas, 0f, 110f, 210f, 0xFFFF8FD0.toInt(), (120 * pulse).toInt())
+        softGlow(canvas, 0f, 120f, 150f, 0xFFB98CFF.toInt(), (110 * pulse).toInt())
+        canvas.restore()
+
+        // rastros luminosos que escorrem para trás
+        stroke.shader = null
+        for (i in 0 until 4) {
+            val ph = (clock * 0.45f + i * 0.25f) % 1f
+            val side = if (i % 2 == 0) -1f else 1f
+            val sx = side * (110f + ph * 70f)
+            val sy = 50f + i * 8f + ph * 30f
+            stroke.color = withAlpha(if (i % 2 == 0) 0xFFFFC2EC.toInt() else 0xFFD9B8FF.toInt(), (170 * (1f - ph)).toInt())
+            stroke.strokeWidth = 5f * (1f - ph * 0.6f)
+            canvas.drawLine(sx, sy, sx + side * 46f * (1f - ph), sy + 4f, stroke)
+        }
+
+        val back = cloudBackPath()
+        fill.color = Color.BLACK
+        fill.shader = LinearGradient(-150f, 0f, 150f, 0f, 0xFFD98CF0.toInt(), 0xFF9B6CEB.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawPath(back, fill)
+        fill.shader = null
+        stroke.color = AURORA_INK
+        stroke.strokeWidth = 5f
+        canvas.drawPath(back, stroke)
+        for (i in 0 until 2) {
+            val side = if (i == 0) -1f else 1f
+            val wob = sin(clock * 1.8f + i * 2f) * 5f
+            rect.set(side * 128f - 20f + wob, 30f + wob * 0.4f, side * 128f + 20f + wob, 44f + wob * 0.4f)
+            fill.color = if (i == 0) 0xFFF3A6E4.toInt() else 0xFFC7A2FF.toInt()
+            canvas.drawOval(rect, fill)
+            stroke.strokeWidth = 3.5f
+            canvas.drawOval(rect, stroke)
+        }
+    }
+
+    private fun drawAuroraFront(canvas: Canvas) {
+        val front = cloudFrontPath()
+        val pulse = 0.5f + 0.5f * sin(clock * 2.2f)
+        fill.color = Color.BLACK
+        fill.shader = LinearGradient(-160f, -10f, 160f, 90f,
+            intArrayOf(0xFFFFC9EC.toInt(), 0xFFF3A6E4.toInt(), 0xFFC7A2FF.toInt(), 0xFFA98BFF.toInt()), null, Shader.TileMode.CLAMP)
+        canvas.drawPath(front, fill)
+        fill.shader = null
+        canvas.save()
+        canvas.clipPath(front)
+        // sombra lilás embaixo + luz que pulsa por dentro
+        fill.color = withAlpha(0xFF8A5BD6.toInt(), 110)
+        rect.set(-150f, 36f, 150f, 104f)
+        canvas.drawOval(rect, fill)
+        fill.color = Color.BLACK
+        fill.shader = RadialGradient(-30f + sin(clock * 0.8f) * 40f, 20f, 120f,
+            withAlpha(Color.WHITE, (70 + 60 * pulse).toInt()), 0x00FFFFFF, Shader.TileMode.CLAMP)
+        rect.set(-170f, -60f, 170f, 120f)
+        canvas.drawRect(rect, fill)
+        fill.shader = null
+        canvas.restore()
+        // borda mágica: contorno + fio de luz branca
+        stroke.color = AURORA_INK
+        stroke.strokeWidth = 5f
+        canvas.drawPath(front, stroke)
+        stroke.color = withAlpha(Color.WHITE, (120 + 80 * pulse).toInt())
+        stroke.strokeWidth = 2.5f
+        canvas.drawPath(front, stroke)
+
+        // brilhos nos gomos
+        stroke.color = Color.WHITE
+        stroke.strokeWidth = 5f
+        rect.set(-86f, 6f, -50f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
+        rect.set(-40f, 10f, -2f, 46f); canvas.drawArc(rect, 205f, 70f, false, stroke)
+        rect.set(12f, 10f, 50f, 46f); canvas.drawArc(rect, 210f, 60f, false, stroke)
+
+        // partículas brilhantes ao redor (procedurais: não gastam o pool)
+        for (i in 0 until 7) {
+            val ang = clock * (0.6f + (i % 3) * 0.15f) + i * 0.897f
+            val px2 = cos(ang) * (150f + (i % 2) * 22f)
+            val py2 = 40f + sin(ang) * 46f
+            val tw = 0.5f + 0.5f * sin(clock * 3.6f + i * 1.7f)
+            fill.color = withAlpha(AURORA_SPARKS[i % AURORA_SPARKS.size], (90 + 150 * tw).toInt())
+            drawSparkle(canvas, px2, py2, 4f + 5f * tw)
+        }
+    }
+
+    /** Anel de luz ao "subir" na Nuvem Rosa e Roxa. */
+    private fun drawMountRing(canvas: Canvas) {
+        if (mountT < 0f || cloudStyle != CloudStyle.AURORA) return
+        val p = mountT / MOUNT_TIME
+        val a = ((1f - p) * 230).toInt()
+        canvas.save()
+        canvas.scale(1f, 0.36f)
+        stroke.shader = null
+        stroke.color = withAlpha(0xFFFF8FD0.toInt(), a)
+        stroke.strokeWidth = 14f * (1f - p) + 2f
+        canvas.drawCircle(0f, 120f, 90f + 220f * p, stroke)
+        stroke.color = withAlpha(0xFFC7A2FF.toInt(), a)
+        stroke.strokeWidth = 8f * (1f - p) + 1f
+        canvas.drawCircle(0f, 120f, 60f + 160f * p, stroke)
+        canvas.restore()
+        softGlow(canvas, 0f, 40f, 180f, 0xFFFFC2EC.toInt(), (160 * (1f - p)).toInt())
+    }
+
+    // ---------------------------------------------------------------- auras (cosmético)
+
+    private fun drawAura(canvas: Canvas, behind: Boolean) {
+        when (auraStyle) {
+            AuraStyle.NONE -> {}
+            AuraStyle.STARS -> for (i in 0 until 5) {
+                // estrelas douradas girando em volta (as de trás passam atrás do mago)
+                val ang = clock * 0.9f + i * 1.2566f
+                val back = sin(ang) < 0f
+                if (back != behind) continue
+                val sx = cos(ang) * 175f
+                val sy = -170f + sin(ang) * 70f
+                val tw = 0.6f + 0.4f * sin(clock * 5f + i)
+                fill.color = withAlpha(0xFFFFE27A.toInt(), ((if (back) 120 else 230) * tw).toInt())
+                drawStar(canvas, sx, sy, (if (back) 8f else 12f) * tw, clock * 2f + i)
+            }
+            AuraStyle.PETALS -> if (!behind) for (i in 0 until 6) {
+                // pétalas caindo devagar, balançando
+                val ph = (clock * 0.22f + i / 6f) % 1f
+                val px2 = -150f + i * 60f + sin(clock * 1.8f + i * 1.3f) * 26f
+                val py2 = -420f + ph * 470f
+                val a = sin(ph * PI.toFloat())
+                canvas.save()
+                canvas.rotate(sin(clock * 2f + i) * 40f + i * 30f, px2, py2)
+                fill.color = withAlpha(PETAL_COLORS[i % PETAL_COLORS.size], (220 * a).toInt())
+                rect.set(px2 - 7f, py2 - 11f, px2 + 7f, py2 + 11f)
+                canvas.drawOval(rect, fill)
+                canvas.restore()
+            }
+            AuraStyle.COMETS -> for (i in 0 until 3) {
+                // cometas em órbita com cauda
+                val ang = clock * 1.3f + i * 2.094f
+                val back = sin(ang) < 0f
+                if (back != behind) continue
+                for (k in 0 until 8) {
+                    val a2 = ang - k * 0.07f
+                    val sx = cos(a2) * 185f
+                    val sy = -180f + sin(a2) * 80f
+                    fill.color = withAlpha(if (k == 0) Color.WHITE else skin.glow, ((if (back) 120 else 220) * (1f - k / 8f)).toInt())
+                    canvas.drawCircle(sx, sy, (if (k == 0) 9f else 7f - k * 0.7f) * (if (back) 0.7f else 1f), fill)
+                }
+            }
+        }
+    }
+
     private fun drawHatPurple(canvas: Canvas) {
         val s = skin
         val ps = pose
@@ -3279,8 +4461,20 @@ class Wizard {
     private fun drawOrbitSparkles(canvas: Canvas) {
         val s = skin
         val boost = 1f + auraBoost
-        when (s) {
-            WizardSkin.RED -> for (i in 0 until 4) {
+        when (s.look) {
+            WizardLook.RAINBOW -> for (i in 0 until 6) {
+                // estrelinhas de todas as cores em órbita, com rastro
+                val ang = clock * 0.8f + i * 1.0472f
+                val depth = if (sin(ang) < 0f) 0.5f else 1f
+                for (k in 0 until 3) {
+                    val a2 = ang - k * 0.12f
+                    val sx = cos(a2) * 165f
+                    val sy = -185f + sin(a2) * 66f
+                    fill.color = withAlpha(s.sparks[i], ((200 - k * 70) * depth * boost).toInt().coerceIn(0, 255))
+                    if (k == 0) drawSparkle(canvas, sx, sy, 9f * depth) else canvas.drawCircle(sx, sy, (4f - k) * depth, fill)
+                }
+            }
+            WizardLook.RED -> for (i in 0 until 4) {
                 // brasas subindo das bordas da nuvem
                 val ph = (clock * 0.5f + i * 0.25f) % 1f
                 val ex = (if (i % 2 == 0) -1f else 1f) * (110f - ph * 30f) + sin(clock * 3f + i) * 8f
@@ -3288,7 +4482,7 @@ class Wizard {
                 fill.color = withAlpha(s.sparks[i % s.sparks.size], ((1f - ph) * 220f * boost).toInt().coerceIn(0, 255))
                 canvas.drawCircle(ex, ey, 5f * (1f - ph * 0.5f), fill)
             }
-            WizardSkin.BLUE -> for (i in 0 until 4) {
+            WizardLook.BLUE -> for (i in 0 until 4) {
                 val ang = clock * 0.6f + i * 1.5708f
                 val sx = cos(ang) * 160f
                 val sy = -190f + sin(ang) * 70f
@@ -3297,7 +4491,7 @@ class Wizard {
                 fill.color = withAlpha(s.glow, ((90 + 140 * tw) * depth * boost).toInt().coerceIn(0, 255))
                 drawSparkle(canvas, sx, sy, (8f + 5f * tw) * depth)
             }
-            WizardSkin.AQUA -> for (i in 0 until 4) {
+            WizardLook.AQUA -> for (i in 0 until 4) {
                 // gotas em órbita lenta, como uma corrente de água em volta do mago
                 val ang = clock * 0.9f + i * 1.5708f
                 val dx = cos(ang) * 150f
@@ -3307,7 +4501,7 @@ class Wizard {
                 fill.color = withAlpha(s.light, ((150 + 60 * sin(clock * 3f + i)) * depth * boost).toInt().coerceIn(0, 255))
                 canvas.drawPath(path2, fill)
             }
-            WizardSkin.PURPLE -> for (i in 0 until 3) {
+            WizardLook.PURPLE -> for (i in 0 until 3) {
                 // bolhinhas travessas subindo em zigue-zague
                 val ph = (clock * 0.35f + i / 3f) % 1f
                 val bx = -120f + i * 120f + sin(clock * 2.5f + i * 2f) * 18f
@@ -3597,9 +4791,23 @@ class Wizard {
         const val FORM_END = 1.95f
         const val CONJURE_END = 2.05f
         const val RISE_END = 2.55f
+        /** Finalização (1v1): carga do golpe, voo do projétil e vida do impacto, em segundos. */
+        const val FIN_CHARGE_END = 1.35f
+        const val FIN_FLIGHT_END = 1.95f
+        const val FIN_CELEBRATE_AT = 2.35f
+        const val FIN_IMPACT_LIFE = 1.25f
+        /** Derrotado: reação ao golpe e tempo máximo até sair de cena. */
+        const val KO_HIT_END = 0.3f
+        const val KO_MAX = 2.6f
+        const val KO_GRAVITY = 2600f
         val STAR_COLORS = intArrayOf(0xFFFFE27A.toInt(), 0xFFFFF4C2.toInt(), 0xFFFFC94D.toInt())
 
         const val CLOUD_INK = 0xFF7563B3.toInt()
+        const val MOUNT_TIME = 0.9f
+        const val RAINBOW_ARC_TIME = 2.2f
+        const val AURORA_INK = 0xFF6A3596.toInt()
+        val AURORA_SPARKS = intArrayOf(0xFFFFC2EC.toInt(), 0xFFE0B8FF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF8FD0.toInt(), 0xFFB98CFF.toInt())
+        val PETAL_COLORS = intArrayOf(0xFFFF9EC7.toInt(), 0xFFFFC7DD.toInt(), 0xFFFFE3EE.toInt())
         const val CLOUD_BACK = 0xFFE6DCFF.toInt()
         const val CLOUD_BACK_SHADE = 0xFFC8B6F2.toInt()
         const val CLOUD_SHADE = 0xFFE4DAFB.toInt()

@@ -42,6 +42,7 @@ class UIRenderer(private val storeManager: StoreManager) {
     val wizardSkinButtonBounds = RectF()
     val botRankingButtonBounds = RectF()
     val versusButtonBounds = RectF()
+    val passButtonBounds = RectF()
     val botRankingCloseBounds = RectF()
     val settingsCloseBounds = RectF()
     val volumeSliderBounds = RectF()
@@ -83,7 +84,8 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     fun drawStartScreen(
         canvas: Canvas, width: Float, height: Float,
-        pulseAlpha: Int, highScore: Int, time: Long, skin: WizardSkin
+        pulseAlpha: Int, highScore: Int, time: Long, skin: WizardSkin,
+        passLevel: Int = 0, passAlert: Boolean = false
     ) {
         val u = width / 941f
         ensureLogo(u)
@@ -114,6 +116,11 @@ class UIRenderer(private val storeManager: StoreManager) {
         wizardSkinButtonBounds.set(rect)
         drawGlass(canvas, rect, 28f * u)
         drawHatIcon(canvas, rect.centerX(), rect.centerY() + 22f * u, u, skin, time)
+
+        // Passe de Batalha (gratuito): estrela com o nível + alerta de recompensa disponível
+        rect.set(552f * u, 40f * u, 658f * u, 146f * u)
+        passButtonBounds.set(rect)
+        drawPassButton(canvas, rect, u, time, passLevel, passAlert)
 
         // Logo
         val bob = sin(time / 900.0).toFloat() * 6f * u
@@ -1216,6 +1223,49 @@ class UIRenderer(private val storeManager: StoreManager) {
         fillPaint.color = skin.trim
         canvas.drawCircle(cx + 4f * u + sway, base - 62f * u, 6f * u, fillPaint)
         canvas.drawCircle(cx + 4f * u + sway, base - 62f * u, 6f * u, strokePaint)
+    }
+
+    private fun drawPassButton(canvas: Canvas, r: RectF, u: Float, time: Long, level: Int, alert: Boolean) {
+        val t = time / 1000f
+        drawGlass(canvas, r, 28f * u)
+        val cx = r.centerX()
+        val cy = r.centerY() - 10f * u
+        val rr = 30f * u * (1f + 0.05f * sin(t * 3f))
+        path.reset()
+        for (i in 0 until 10) {
+            val rad = if (i % 2 == 0) rr else rr * 0.5f
+            val ang = -Math.PI.toFloat() / 2f + i * Math.PI.toFloat() / 5f
+            val px = cx + cos(ang) * rad
+            val py = cy + sin(ang) * rad
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        fillPaint.shader = LinearGradient(cx, cy - rr, cx, cy + rr, 0xFFFFE27A.toInt(), 0xFFFF8FD0.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawPath(path, fillPaint)
+        fillPaint.shader = null
+        strokePaint.shader = null
+        strokePaint.color = 0xFF5A2A6A.toInt()
+        strokePaint.strokeWidth = 3.5f * u
+        strokePaint.strokeJoin = Paint.Join.ROUND
+        canvas.drawPath(path, strokePaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.typeface = blackFace
+        textPaint.textSize = 20f * u
+        textPaint.color = 0xFF3B1478.toInt()
+        canvas.drawText(level.toString(), cx, cy + 7f * u, textPaint)
+        textPaint.typeface = boldFace
+        textPaint.textSize = 18f * u
+        textPaint.color = Color.WHITE
+        canvas.drawText("PASSE", cx, r.bottom - 14f * u, textPaint)
+        if (alert) {
+            val bx = r.right - 10f * u
+            val by = r.top + 10f * u
+            fillPaint.color = 0xFFFF3D6E.toInt()
+            canvas.drawCircle(bx, by, 14f * u * (1f + 0.15f * sin(t * 6f)), fillPaint)
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 3f * u
+            canvas.drawCircle(bx, by, 14f * u, strokePaint)
+        }
     }
 
     private fun drawLock(canvas: Canvas, cx: Float, cy: Float, u: Float) {

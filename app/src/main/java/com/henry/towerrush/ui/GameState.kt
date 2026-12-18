@@ -16,5 +16,7 @@ enum class GameState {
     /** Modo 1v1: escolha da arena (mapa). */
     VERSUS_MAP,
     /** Modo 1v1: partida (e tela de resultado) contra o bot. */
-    VERSUS
+    VERSUS,
+    /** Passe de Batalha (gratuito): trilha, missões diárias e resgate de magos. */
+    BATTLE_PASS
 }

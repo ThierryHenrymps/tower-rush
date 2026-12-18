@@ -13,6 +13,7 @@ import com.henry.towerrush.ads.AdMobManager
 import com.henry.towerrush.BuildConfig
 import com.henry.towerrush.arena.Arena
 import com.henry.towerrush.cosmetics.CosmeticCatalog
+import com.henry.towerrush.cosmetics.CosmeticTier
 import com.henry.towerrush.cosmetics.CosmeticsManager
 import com.henry.towerrush.cosmetics.EntitlementStore
 import com.henry.towerrush.cosmetics.UnavailableBillingGateway
@@ -28,6 +29,11 @@ import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.media.SoundManager
 import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.media.aquatic.icon.MenuWaterTower
+import com.henry.towerrush.pass.BattlePassManager
+import com.henry.towerrush.pass.MatchMode
+import com.henry.towerrush.pass.MatchResult
+import com.henry.towerrush.pass.PassRules
+import com.henry.towerrush.ui.BattlePassScreen
 import com.henry.towerrush.store.StoreManager
 import com.henry.towerrush.ui.BackgroundRenderer
 import com.henry.towerrush.ui.EffectsRenderer
@@ -56,6 +62,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         prefs, EntitlementStore(context), UnavailableBillingGateway(), BuildConfig.PREMIUM_PREVIEW_UNLOCK
     )
     private val storeManager = StoreManager(prefs, cosmetics)
+    /** Passe de Batalha 100% gratuito (XP de partidas + missões diárias). */
+    private val battlePass = BattlePassManager(prefs, cosmetics)
+    private val passScreen = BattlePassScreen(battlePass, cosmetics) { prefs.coins }
+    /** Última partida clássica já contada no Passe (cada partida conta uma única vez). */
+    private var passCountedGameId = 0
 
     /** Construção com água da skin Aquática (só visual; a física é a do encaixe normal). */
     private val waterFx = WaterBuildFx()
@@ -135,6 +146,38 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         versus.playerWizard.voiceListener = { w, v -> if (versusAudible()) soundManager.playVoice(w.skinColor, v, 0, pan(w)) }
         versus.botWizard.voiceListener = { w, v -> if (versusAudible()) soundManager.playVoice(w.skinColor, v, 1, pan(w), 0.85f) }
         versus.onMagicEvent = { soundManager.playMagicEvent() }
+        // maldições: o som sai do lado de quem foi atingido
+        versus.onCurseApplied = { b, c -> if (versusAudible()) soundManager.playCurse(c.name, sidePan(b)) }
+        versus.onCurseEnded = { b, _ -> if (versusAudible()) soundManager.playCurseEnd(sidePan(b)) }
+        versus.onFlip = { b -> if (versusAudible()) soundManager.playFlip(sidePan(b)) }
+        versus.onFinaleEvent = { ev ->
+            if (ev == VersusEngine.FinaleEvent.RESULT) {
+                if (versusAudible()) soundManager.playJingle(versus.playerWon)
+                // partida 1v1 terminada (abandono nunca chega aqui): conta no Passe
+                val xp = battlePass.onMatchFinished(
+                    MatchResult(
+                        MatchMode.VERSUS, versus.playerWon, versus.player.height, versus.player.perfects,
+                        versus.matchTime, versus.playerCursesCast, versus.arena.id
+                    )
+                )
+                versusRenderer.passXpLabel = when {
+                    xp.xp > 0 -> "+${xp.xp} XP do Passe"
+                    xp.capped -> "Limite diário de XP"
+                    else -> "Partida curta: sem XP"
+                }
+            }
+        }
+        passScreen.onClose = { engine.state = GameState.START }
+        passScreen.onEquipped = { engine.wizard.skinColor = cosmetics.equippedWizardId }
+        passScreen.onSfx = { fx ->
+            when (fx) {
+                BattlePassScreen.Sfx.TAP -> soundManager.playWizard(WizardSfx.POP)
+                BattlePassScreen.Sfx.CLAIM -> soundManager.playWizard(WizardSfx.TWINKLE)
+                BattlePassScreen.Sfx.SPECIAL -> soundManager.playWizard(WizardSfx.GRANT)
+                BattlePassScreen.Sfx.EQUIP -> soundManager.playWizard(WizardSfx.GRANT)
+                BattlePassScreen.Sfx.ERROR -> soundManager.playWizard(WizardSfx.POP)
+            }
+        }
         versus.onPlaced = { b, outcome ->
             if (outcome != Builder.Outcome.MISS) {
                 val placed = b.lastPlaced
@@ -180,6 +223,26 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun versusAudible(): Boolean = isRunning &&
         (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP)
+
+    private fun sidePan(b: Builder): Float = if (b.isPlayer) -0.6f else 0.6f
+
+    /**
+     * Trilha de cada tela: a arena escolhida no duelo (e na escolha de arena, como prévia) e a
+     * trilha principal no resto do jogo. O SoundManager só troca quando muda (com crossfade).
+     */
+    private fun updateMusic() {
+        val st = engine.state
+        val track = if (st == GameState.VERSUS || st == GameState.VERSUS_MAP) "music_" + versusArena.id else SoundManager.MAIN_TRACK
+        soundManager.setMusicTrack(track)
+        // finalização do duelo: música abaixa para o golpe e para a fanfarra do resultado
+        val dim = when {
+            st != GameState.VERSUS -> 1f
+            versus.phase == VersusEngine.Phase.FINALE -> 0.3f
+            versus.phase == VersusEngine.Phase.FINISHED && versus.phaseT < 3f -> 0.45f
+            else -> 1f
+        }
+        soundManager.setMusicDim(dim)
+    }
 
     /** Panorâmica da voz conforme a posição do mago na tela (-1 esquerda .. 1 direita). */
     private fun pan(w: Wizard): Float = if (width > 0) (w.x / width) * 2f - 1f else 0f
@@ -240,6 +303,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         isRunning = false
+        // app saiu na tela de derrota: a partida clássica já terminou, então conta no Passe
+        if (engine.state == GameState.GAME_OVER || engine.state == GameState.NEW_RECORD) countClassicForPass()
         soundManager.release()
         soundManager.stopNewRecord()
         try {
@@ -295,6 +360,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
 
     private fun update() {
+        updateMusic()
+        passScreen.tick()
+        passScreen.layout(width.toFloat(), height.toFloat(), layout.contentLeft, layout.contentTop, layout.contentWidth, layout.contentHeight)
+        if (engine.state == GameState.BATTLE_PASS) passScreen.update()
+        if (engine.state != GameState.VERSUS || versus.phase != VersusEngine.Phase.FINISHED) versusRenderer.passXpLabel = null
+        // cosméticos do passe (nuvem e aura) no mago do jogador, em todos os modos
+        val cloud = cosmetics.equippedCloud
+        val aura = cosmetics.equippedAura
+        engine.wizard.cloudStyle = cloud; engine.wizard.auraStyle = aura
+        versus.playerWizard.cloudStyle = cloud; versus.playerWizard.auraStyle = aura
         soundManager.update()
         waterFx.update()
         if (waterFx.isBusy && !inBuildState()) waterFx.clear()
@@ -513,7 +588,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
         // o duelo tem fundo próprio (desenhado pelo VersusRenderer)
         // o duelo, a escolha de arena e a vitrine de magos têm fundos próprios
-        if (engine.state != GameState.VERSUS && engine.state != GameState.VERSUS_MAP && engine.state != GameState.WIZARD_SKIN) {
+        if (engine.state != GameState.VERSUS && engine.state != GameState.VERSUS_MAP && engine.state != GameState.WIZARD_SKIN &&
+            engine.state != GameState.BATTLE_PASS) {
             backgroundRenderer.draw(canvas, w, h, frameTime, cameraY, gameBlend)
         }
 
@@ -526,7 +602,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 wizard.draw(canvas)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
-                ui(canvas) { cw, ch -> uiRenderer.drawStartScreen(canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime, WizardSkin.of(cosmetics.equippedWizardId)) }
+                ui(canvas) { cw, ch ->
+                    uiRenderer.drawStartScreen(
+                        canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime, WizardSkin.of(cosmetics.equippedWizardId),
+                        battlePass.level.level, battlePass.claimableLevels.isNotEmpty() || battlePass.claimableMissions > 0
+                    )
+                }
             }
             GameState.STORE -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -586,6 +667,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.VERSUS -> {
                 versusRenderer.draw(canvas, versus, SystemClock.uptimeMillis())
             }
+            GameState.BATTLE_PASS -> passScreen.draw(canvas)
             GameState.PLAYING -> {
                 drawTower(canvas, h, engine.movingBlock)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
@@ -612,9 +694,47 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     )
                 }
                 wizard.draw(canvas) // por cima do card, integrado à composição
+                drawClassicPassPreview(canvas)
             }
             else -> {}
         }
+        // LEVEL UP do Passe: só em telas de menu/resultado (nunca por cima da partida)
+        val st = engine.state
+        val calm = st == GameState.START || st == GameState.BATTLE_PASS || st == GameState.GAME_OVER || st == GameState.NEW_RECORD ||
+            (st == GameState.VERSUS && versus.phase == VersusEngine.Phase.FINISHED && versus.phaseT > 1.6f)
+        if (calm) passScreen.drawLevelUp(canvas, w, h, layout.u)
+    }
+
+    /** Selo na tela de derrota: quanto XP do Passe esta partida vai render ao sair. */
+    private fun drawClassicPassPreview(canvas: Canvas) {
+        if (passCountedGameId == engine.gameId) return
+        val r = classicResult()
+        val raw = PassRules.matchXp(r)
+        val room = (PassRules.DAILY_MATCH_XP_CAP - battlePass.state.matchXpToday).coerceAtLeast(0)
+        val label = when {
+            raw == 0 -> "Partida curta: sem XP do Passe"
+            room == 0 -> "Limite diário de XP atingido"
+            else -> "+${minOf(raw, room)} XP do Passe"
+        }
+        passScreen.drawPill(canvas, width / 2f, layout.contentTop + 70f * layout.u, label, layout.u)
+    }
+
+    private fun classicResult() = MatchResult(
+        MatchMode.CLASSIC, engine.blocksPlaced >= PassRules.CLASSIC_WIN_BLOCKS, engine.blocksPlaced, engine.perfects,
+        (SystemClock.uptimeMillis() - engine.startedAtMs) / 1000f
+    )
+
+    /** A partida clássica terminou de vez (saiu da derrota): conta no Passe uma única vez. */
+    private fun countClassicForPass() {
+        if (engine.gameId == 0 || passCountedGameId == engine.gameId) return
+        passCountedGameId = engine.gameId
+        battlePass.onMatchFinished(classicResult())
+    }
+
+    private fun openBattlePass(tab: Int = 0, focus: Int? = null) {
+        passScreen.open(tab, focus)
+        engine.state = GameState.BATTLE_PASS
+        soundManager.playWizard(WizardSfx.TWINKLE)
     }
 
     /** Desenha a interface dentro da área de conteúdo segura (sem distorção). */
@@ -684,6 +804,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     /** Sai da tela de derrota (contagem de partidas + interstitial preservados) e executa [then]. */
     private fun leaveGameOver(then: () -> Unit) {
+        // saiu da derrota do Single Player: a partida acabou de vez (o reviver já não é possível)
+        if (engine.state == GameState.GAME_OVER || engine.state == GameState.NEW_RECORD) countClassicForPass()
         soundManager.stopNewRecord()
         soundManager.startBackgroundMusic()
         prefs.completedMatchesCount++
@@ -698,6 +820,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     fun handleBackPress(): Boolean {
+        if (engine.state == GameState.BATTLE_PASS) {
+            if (!passScreen.back()) engine.state = GameState.START
+            return true
+        }
+        if (engine.state == GameState.GAME_OVER || engine.state == GameState.NEW_RECORD) countClassicForPass()
         if (engine.state == GameState.VERSUS_MAP) {
             engine.state = GameState.VERSUS_SETUP
             return true
@@ -755,6 +882,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             }
             return
         }
+        // finalização: nenhum toque conta até a tela de resultado (o resultado já está decidido)
+        if (versus.phase == VersusEngine.Phase.FINALE) return
         if (versus.phase == VersusEngine.Phase.FINISHED) {
             if (!r.resultActive()) return
             when {
@@ -792,11 +921,17 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun skinStatus(skin: WizardSkin): WizardSkinScreen.Status {
         val item = CosmeticCatalog.wizard(skin.id) ?: return WizardSkinScreen.Status(true, false, false, null)
+        val note = when {
+            item.tier == CosmeticTier.PASS -> "★ Passe de Batalha · nível ${item.passLevel} (grátis)"
+            item.piecePrice > 0 -> "Resgate: ${item.piecePrice} peças do Passe ou ${String.format(java.util.Locale("pt", "BR"), "%,d", item.coinPrice)} moedas"
+            else -> null
+        }
         return WizardSkinScreen.Status(
             unlocked = cosmetics.isUnlocked(item),
             premium = item.isPremium,
             previewOnly = cosmetics.isPreviewOnly(item),
-            price = cosmetics.priceLabel(item)
+            price = cosmetics.priceLabel(item),
+            lockNote = note
         )
     }
 
@@ -829,6 +964,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     }
                     // premium bloqueado: nenhuma cobrança existe ainda; só um aviso sonoro
                     WizardSkinScreen.MainAction.LOCKED -> soundManager.playWizard(WizardSfx.POP)
+                    // mago do Passe / resgatável: leva ao lugar certo do Passe
+                    WizardSkinScreen.MainAction.GET -> {
+                        val item = CosmeticCatalog.wizard(preview.id)
+                        if (item?.tier == CosmeticTier.PASS) openBattlePass(0, item.passLevel) else openBattlePass(2)
+                    }
                 }
             }
             sc.magicBounds.contains(x, y) -> {
@@ -902,6 +1042,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (event.action == MotionEvent.ACTION_DOWN) handleSkinTouch(event.x, event.y)
             return true
         }
+        if (engine.state == GameState.BATTLE_PASS) return passScreen.onTouch(event)
         if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
             // botões e cartas vivem na área de conteúdo da UI
             val x = layout.toUiX(event.x)
@@ -952,6 +1093,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (event.action != MotionEvent.ACTION_DOWN) return true
 
             if (engine.state == GameState.START) {
+                if (uiRenderer.passButtonBounds.contains(x, y)) {
+                    openBattlePass()
+                    return true
+                }
                 if (uiRenderer.versusButtonBounds.contains(x, y)) {
                     engine.state = GameState.VERSUS_SETUP
                     soundManager.playWizard(WizardSfx.TWINKLE)

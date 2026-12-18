@@ -11,6 +11,8 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import com.henry.towerrush.arena.ArenaRenderer
+import com.henry.towerrush.entities.Block
+import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.ui.ColorUtils
 import kotlin.math.PI
@@ -24,6 +26,9 @@ import kotlin.math.sin
  * jogador × magenta/coral do rival, vidro, auras e partículas — no mesmo estilo do Tower Rush.
  */
 class VersusRenderer(private val arenas: ArenaRenderer) {
+    /** Selo do Passe de Batalha no resultado (ex.: "+70 XP do Passe"); null = não mostra. */
+    @Volatile var passXpLabel: String? = null
+
     private val black: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
     private val bold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
     private val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -45,6 +50,7 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
     val quitBounds = RectF()
 
     private var cardsVisible = false
+    private var chipsLive = true
     private var resultButtonsActive = false
 
     fun cardsActive() = cardsVisible
@@ -64,6 +70,12 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         cardsVisible = false
         resultButtonsActive = false
 
+        // tremor da tela no impacto do golpe final
+        val since = if (e.finaleImpactT >= 0f && e.phase == VersusEngine.Phase.FINALE) e.phaseT - e.finaleImpactT else 99f
+        val shakeAmp = if (since < SHAKE_TIME) 18f * l.u * (1f - since / SHAKE_TIME) else 0f
+        canvas.save()
+        if (shakeAmp > 0f) canvas.translate(sin(since * 93f) * shakeAmp, kotlin.math.cos(since * 71f) * shakeAmp * 0.6f)
+
         // cenário da arena escolhida (só ambientação) + contraste extra atrás das torres
         arenas.drawBackground(canvas, e.arena, w, h, time, l.climbPx())
         arenas.drawTowerScrim(canvas, e.arena, w, h, l.hudBottom)
@@ -76,19 +88,57 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
 
         drawHud(canvas, e, now, time)
 
-        if (e.botEvent != null) drawBotBubble(canvas, e, time)
-        e.botWizard.draw(canvas)
-        if (e.playerEvent != null) drawPlayerCards(canvas, e, time)
-        beforePlayerWizard?.invoke(canvas)
-        e.playerWizard.draw(canvas)
+        if (e.phase == VersusEngine.Phase.FINALE) {
+            // finalização: o vencedor (e o golpe dele) sempre por cima do derrotado
+            beforePlayerWizard?.invoke(canvas)
+            e.loserWizard.draw(canvas)
+            e.winnerWizard.draw(canvas)
+        } else {
+            if (e.botEvent != null) drawBotBubble(canvas, e, time)
+            e.botWizard.draw(canvas)
+            if (e.playerEvent != null) drawPlayerCards(canvas, e, time)
+            beforePlayerWizard?.invoke(canvas)
+            e.playerWizard.draw(canvas)
+        }
+        canvas.restore()
 
         if (e.phase == VersusEngine.Phase.COUNTDOWN) drawCountdown(canvas, e, w, h)
+        drawCinema(canvas, e, since)
         if (e.phase == VersusEngine.Phase.FINISHED && e.phaseT > RESULT_DELAY) {
             drawResult(canvas, e, time)
-            // vencedor e perdedor por cima do painel
-            e.playerWizard.draw(canvas)
-            e.botWizard.draw(canvas)
+            // vencedor (sob o holofote) e perdedor por cima do painel
+            e.loserWizard.draw(canvas)
+            e.winnerWizard.draw(canvas)
+            drawResultFront(canvas, e, time)
         }
+    }
+
+    /** Barras de cinema durante a finalização e o clarão do impacto. */
+    private fun drawCinema(canvas: Canvas, e: VersusEngine, since: Float) {
+        val l = e.layout
+        val k = when (e.phase) {
+            VersusEngine.Phase.FINALE -> smoothstepF(0f, 0.5f, e.phaseT)
+            VersusEngine.Phase.FINISHED -> 1f - smoothstepF(0f, 0.45f, e.phaseT)
+            else -> 0f
+        }
+        if (k > 0.01f) {
+            val bar = 86f * l.u * k
+            fill.shader = null
+            fill.color = ColorUtils.withAlpha(0xFF07020F.toInt(), (235 * k).toInt())
+            canvas.drawRect(0f, 0f, l.width, bar + l.safeTop * k, fill)
+            canvas.drawRect(0f, l.height - bar - l.safeBottom * k, l.width, l.height, fill)
+        }
+        if (since < FLASH_TIME) {
+            val a = 1f - since / FLASH_TIME
+            fill.shader = null
+            fill.color = ColorUtils.withAlpha(Color.WHITE, (130 * a).toInt())
+            canvas.drawRect(0f, 0f, l.width, l.height, fill)
+        }
+    }
+
+    private fun smoothstepF(a: Float, b: Float, v: Float): Float {
+        val k = ((v - a) / (b - a)).coerceIn(0f, 1f)
+        return k * k * (3f - 2f * k)
     }
 
     private val bxy = FloatArray(3)
@@ -135,11 +185,31 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         canvas.restore()
 
         val now = SystemClock.uptimeMillis()
+        // maldições só aparecem com a partida rolando (a finalização fica limpa)
+        val live = e.phase == VersusEngine.Phase.PLAYING
+        if (live) drawCurseEffects(canvas, e, b, side, time, now)
+        // perdeu uma chance: clarão vermelho na metade
+        drawSideFlashes(canvas, e, b, side, now)
+        canvas.restore()
+    }
+
+    private fun drawCurseEffects(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float, now: Long) {
+        val l = e.layout
+        if (b.hasCurse(VersusCurse.SHADOW)) drawShadow(canvas, e, b, side, time)
+        if (b.hasCurse(VersusCurse.STORM)) drawStorm(canvas, e, b, side, time, now)
+        if (b.hasCurse(VersusCurse.WIND)) drawWind(canvas, l, b, side, time)
+        if (b.hasCurse(VersusCurse.HEAVY)) drawHeavy(canvas, e, b, side, time)
+        if (b.hasCurse(VersusCurse.SLIPPERY)) drawIce(canvas, e, b, side, time)
+        if (b.hasCurse(VersusCurse.TINY)) drawTiny(canvas, e, b, side, time)
+        drawSlipTrail(canvas, e, b, side, now)
         if (b.fogT > 0f) drawFog(canvas, e, b, side, time)
         if (VersusCurse.WOBBLE in b.activeCurses) drawWobbleHint(canvas, e, b, side, time)
         if (VersusCurse.TURBO in b.activeCurses) drawTurboLines(canvas, l, side, time)
+        if (b.hasCurse(VersusCurse.INVERT) || now - b.flipAtMs < 450L) drawInvert(canvas, e, b, side, time, now)
+    }
 
-        // perdeu uma chance: clarão vermelho na metade
+    private fun drawSideFlashes(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, now: Long) {
+        val l = e.layout
         val lost = (now - b.heartLostAtMs) / 1000f
         if (b.heartLostAtMs > 0L && lost < 0.7f) {
             val a = (1f - lost / 0.7f)
@@ -160,12 +230,13 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
             canvas.drawRect(l.sideLeft(side), l.hudBottom, l.sideRight(side), l.height, fill)
             val cy = l.areaTop + (l.areaBottom - l.areaTop) * 0.36f
             val pop = 1f + 0.25f * max(0f, 1f - hit / 0.3f)
+            curseStamp(canvas, c, l.sideCenterX(side), cy - 120f * l.u, hit, a.coerceIn(0f, 1f), l.u)
             canvas.save()
             canvas.scale(pop, pop, l.sideCenterX(side), cy)
             banner(canvas, "${c.icon} ${c.title}!", l.sideCenterX(side), cy, (l.width / 2f) - 40f * l.u, c.color, (255 * a.coerceIn(0f, 1f)).toInt(), l.u)
             canvas.restore()
+            tierPips(canvas, c.tier, l.sideCenterX(side), cy + 56f * l.u, c.color, (255 * a.coerceIn(0f, 1f)).toInt(), l.u, true)
         }
-        canvas.restore()
     }
 
     /** Névoa: cobre a pilha e embaça a faixa do bloco, sem escondê-lo. */
@@ -217,6 +288,361 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         }
     }
 
+    // ================================================================ efeitos das maldições
+
+    private val v8 = FloatArray(8)
+
+    /** Silhueta do bloco (as 3 faces visíveis) em coordenadas de mundo. */
+    private fun blockPath(blk: Block, out: Path) {
+        blk.topVertices(v8)
+        val h = blk.height
+        out.reset()
+        out.moveTo(v8[0], v8[1]); out.lineTo(v8[2], v8[3]); out.lineTo(v8[4], v8[5])
+        out.lineTo(v8[4], v8[5] + h); out.lineTo(v8[6], v8[7] + h); out.lineTo(v8[0], v8[1] + h)
+        out.close()
+    }
+
+    /** Centro (tela) da face superior de [blk] em [bxy][0..1] e o ponto mais alto dela em [bxy][2]. */
+    private fun blockCenter(l: VersusLayout, side: Int, blk: Block) {
+        blk.topVertices(v8)
+        bxy[0] = l.worldToScreenX(side, (v8[0] + v8[4]) * 0.5f)
+        bxy[1] = l.worldToScreenY(side, (v8[1] + v8[5]) * 0.5f)
+        bxy[2] = l.worldToScreenY(side, v8[3])
+    }
+
+    /** Entrada/saída suave do visual de uma maldição por tempo. */
+    private fun curseFade(b: Builder, c: VersusCurse): Float {
+        val left = b.curseFraction(c) * VersusRules.curseSeconds(c)
+        return min(1f, min(left / 0.5f, (VersusRules.curseSeconds(c) - left) / 0.3f)).coerceIn(0f, 1f)
+    }
+
+    /** Gravidade Pesada: anéis de gravidade afundando sobre a torre e setas pesando no bloco. */
+    private fun drawHeavy(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float) {
+        val l = e.layout
+        val u = l.u
+        val k = curseFade(b, VersusCurse.HEAVY)
+        val col = VersusCurse.HEAVY.color
+        b.tower.getTopBlock()?.let { top ->
+            blockCenter(l, side, top)
+            val cx = bxy[0]; val cy = bxy[1]
+            stroke.strokeWidth = 4f * u
+            for (i in 0 until 3) {
+                val p = (time * 0.7f + i / 3f) % 1f
+                val rw = l.width * 0.2f * (1.25f - 0.6f * p)
+                val yy = cy - 30f * u + p * 70f * u
+                stroke.color = ColorUtils.withAlpha(col, (160 * sin(p * PI.toFloat()) * k).toInt())
+                r1.set(cx - rw, yy - rw * 0.3f, cx + rw, yy + rw * 0.3f)
+                canvas.drawOval(r1, stroke)
+            }
+        }
+        val mv = b.moving ?: return
+        blockCenter(l, side, mv)
+        // setas "afundando" sobre a face do próprio bloco (acima dele fica o mago)
+        stroke.strokeWidth = 6f * u
+        for (i in 0 until 3) {
+            val p = (time * 1.6f + i / 3f) % 1f
+            val yy = bxy[1] - 30f * u + p * 50f * u
+            stroke.color = ColorUtils.withAlpha(0xFFFFFFFF.toInt(), (230 * sin(p * PI.toFloat()) * k).toInt())
+            canvas.drawLine(bxy[0] - 22f * u, yy, bxy[0], yy + 16f * u, stroke)
+            canvas.drawLine(bxy[0], yy + 16f * u, bxy[0] + 22f * u, yy, stroke)
+        }
+    }
+
+    /** Blocos Escorregadios: camada de gelo brilhando sobre o bloco em movimento. */
+    private fun drawIce(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float) {
+        val mv = b.moving ?: return
+        val l = e.layout
+        val k = curseFade(b, VersusCurse.SLIPPERY)
+        canvas.save()
+        l.applyWorld(canvas, side)
+        blockPath(mv, path)
+        fill.shader = null
+        fill.color = ColorUtils.withAlpha(0xFFBFF6FF.toInt(), (110 * k).toInt())
+        canvas.drawPath(path, fill)
+        stroke.color = ColorUtils.withAlpha(Color.WHITE, (210 * k).toInt())
+        stroke.strokeWidth = 3.5f * l.u / l.k
+        canvas.drawPath(path, stroke)
+        // reflexos passando pela superfície
+        canvas.clipPath(path)
+        stroke.color = ColorUtils.withAlpha(Color.WHITE, (150 * k).toInt())
+        stroke.strokeWidth = 12f * l.u / l.k
+        val x0 = v8[0]; val x1 = v8[4]
+        for (i in 0 until 2) {
+            val p = ((time * 0.7f + i * 0.55f) % 1.5f) - 0.25f
+            val gx = x0 + (x1 - x0) * p
+            canvas.drawLine(gx, mv.minY - 20f, gx - 60f, mv.maxY + 20f, stroke)
+        }
+        canvas.restore()
+    }
+
+    /** Rastro do deslize/empurrão no último encaixe (escorregadio, vento ou sombra). */
+    private fun drawSlipTrail(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, now: Long) {
+        val blk = b.slipBlock ?: return
+        val age = (now - b.slipAtMs) / 1000f
+        if (b.slipAtMs == 0L || age > 0.6f) return
+        val l = e.layout
+        val a = 1f - age / 0.6f
+        val ux = IsoHelper.ux
+        val fromAx = com.henry.towerrush.entities.IsoProjection.ox + b.slipFromX * ux
+        val dx = (blk.ax - fromAx)
+        if (abs(dx) < 1f) return
+        blockCenter(l, side, blk)
+        val toX = bxy[0]
+        val fromX = toX - dx * l.k
+        stroke.strokeWidth = 5f * l.u
+        for (i in 0 until 3) {
+            val yy = bxy[1] + (i - 1) * 16f * l.u
+            stroke.color = ColorUtils.withAlpha(0xFFDFFBFF.toInt(), (190 * a * (1f - i * 0.25f)).toInt())
+            canvas.drawLine(fromX, yy, toX - (toX - fromX) * 0.15f, yy, stroke)
+        }
+    }
+
+    /** Vento Forte: correntes e folhas atravessando a metade na direção do vento. */
+    private fun drawWind(canvas: Canvas, l: VersusLayout, b: Builder, side: Int, time: Float) {
+        val k = curseFade(b, VersusCurse.WIND)
+        val dir = b.windDir
+        val left = l.sideLeft(side)
+        val ww = l.width / 2f
+        val u = l.u
+        stroke.strokeWidth = 4f * u
+        for (i in 0 until 10) {
+            val p = ((time * (0.9f + (i % 3) * 0.25f) + i * 0.137f) % 1f)
+            val x = if (dir > 0f) left + p * ww * 1.3f - 0.15f * ww else left + ww - p * ww * 1.3f + 0.15f * ww
+            val y = l.areaTop + ((i * 0.173f + 0.05f) % 1f) * (l.areaBottom - l.areaTop) + sin(time * 3f + i) * 10f * u
+            stroke.color = ColorUtils.withAlpha(0xFFE6FFF0.toInt(), (120 * sin(p * PI.toFloat()) * k).toInt())
+            canvas.drawLine(x, y, x - dir * 80f * u, y, stroke)
+            if (i % 3 == 0) {
+                // folhinha girando
+                fill.color = ColorUtils.withAlpha(0xFF8FE3A0.toInt(), (200 * sin(p * PI.toFloat()) * k).toInt())
+                canvas.save()
+                canvas.rotate(time * 400f + i * 40f, x, y - 20f * u)
+                r1.set(x - 9f * u, y - 24f * u, x + 9f * u, y - 16f * u)
+                canvas.drawOval(r1, fill)
+                canvas.restore()
+            }
+        }
+        // seta grande indicando a direção do vento
+        val cx = l.sideCenterX(side)
+        val cy = l.areaTop + 70f * u
+        fill.color = ColorUtils.withAlpha(0xFFE6FFF0.toInt(), (150 * k).toInt())
+        path.reset()
+        path.moveTo(cx - dir * 50f * u, cy - 9f * u)
+        path.lineTo(cx + dir * 20f * u, cy - 9f * u)
+        path.lineTo(cx + dir * 20f * u, cy - 22f * u)
+        path.lineTo(cx + dir * 54f * u, cy)
+        path.lineTo(cx + dir * 20f * u, cy + 22f * u)
+        path.lineTo(cx + dir * 20f * u, cy + 9f * u)
+        path.lineTo(cx - dir * 50f * u, cy + 9f * u)
+        path.close()
+        canvas.drawPath(path, fill)
+    }
+
+    /** Pequeno Feiticeiro: colchetes brilhantes nas pontas do bloco que encolhe e cresce. */
+    private fun drawTiny(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float) {
+        val mv = b.moving ?: return
+        val l = e.layout
+        val u = l.u
+        val k = curseFade(b, VersusCurse.TINY)
+        mv.topVertices(v8)
+        val ax = l.worldToScreenX(side, v8[0]); val ay = l.worldToScreenY(side, v8[1])
+        val cx = l.worldToScreenX(side, v8[4]); val cy = l.worldToScreenY(side, v8[5])
+        fill.color = ColorUtils.withAlpha(VersusCurse.TINY.color, (230 * k).toInt())
+        val r = (10f + 4f * sin(time * 8f)) * u
+        sparkle(canvas, ax - 14f * u, ay, r)
+        sparkle(canvas, cx + 14f * u, cy, r)
+    }
+
+    /** Sombra Mágica: a metade escurece nas bordas e fumaça escura ronda a torre. */
+    private fun drawShadow(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float) {
+        val l = e.layout
+        val u = l.u
+        val k = curseFade(b, VersusCurse.SHADOW)
+        val cx = l.sideCenterX(side)
+        val mv = b.moving
+        val cy = if (mv != null) { blockCenter(l, side, mv); bxy[1] } else (l.areaTop + l.areaBottom) / 2f
+        fill.shader = RadialGradient(cx, cy, l.width * 0.42f,
+            intArrayOf(0x00000000, ColorUtils.withAlpha(0xFF12061E.toInt(), (170 * k).toInt())), floatArrayOf(0.35f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRect(l.sideLeft(side), l.hudBottom, l.sideRight(side), l.height, fill)
+        fill.shader = null
+        for (i in 0 until 7) {
+            val p = (time * 0.25f + i / 7f) % 1f
+            val ang = i * 0.9f + time * 0.6f
+            val x = cx + kotlin.math.cos(ang) * l.width * 0.16f
+            val y = cy + 40f * u - p * 160f * u
+            fill.color = ColorUtils.withAlpha(0xFF2A1240.toInt(), (120 * sin(p * PI.toFloat()) * k).toInt())
+            canvas.drawCircle(x, y, (22f + 14f * p) * u, fill)
+        }
+    }
+
+    /** Tempestade: nuvem escura, chuva inclinada pela rajada e raios em cada rajada. */
+    private fun drawStorm(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float, now: Long) {
+        val l = e.layout
+        val u = l.u
+        val k = curseFade(b, VersusCurse.STORM)
+        val left = l.sideLeft(side)
+        val ww = l.width / 2f
+        val cloudY = l.areaTop + 36f * u
+        // chuva (inclina com a rajada)
+        val slant = if (b.gustT > 0f) b.gustDir * 40f * u else 12f * u
+        stroke.strokeWidth = 2.5f * u
+        stroke.color = ColorUtils.withAlpha(0xFFB8CCFF.toInt(), (120 * k).toInt())
+        for (i in 0 until 26) {
+            val p = (time * 1.4f + i * 0.271f) % 1f
+            val x = left + ((i * 0.381f) % 1f) * ww
+            val y = cloudY + p * (l.areaBottom - cloudY)
+            canvas.drawLine(x, y, x + slant * 0.6f, y + 34f * u, stroke)
+        }
+        // nuvem carregada: massas macias (degradê), com a base mais escura
+        for (i in 0 until 9) {
+            val x = left + (i + 0.5f) / 9f * ww + sin(time * 0.5f + i * 1.7f) * 12f * u
+            val y = cloudY - 10f * u + (i % 3) * 16f * u
+            val r = (85f + (i % 4) * 18f) * u
+            fill.shader = RadialGradient(x, y, r,
+                intArrayOf(ColorUtils.withAlpha(0xFF3A4260.toInt(), (200 * k).toInt()), ColorUtils.withAlpha(0xFF262B42.toInt(), (140 * k).toInt()), 0x00262B42),
+                floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawCircle(x, y, r, fill)
+        }
+        fill.shader = null
+        // raio a cada rajada
+        val age = (now - b.lightningAtMs) / 1000f
+        if (b.lightningAtMs > 0L && age < 0.22f) {
+            val a = 1f - age / 0.22f
+            val top = b.tower.getTopBlock()
+            val tx: Float
+            val ty: Float
+            if (top != null) { blockCenter(l, side, top); tx = bxy[0]; ty = bxy[1] } else { tx = l.sideCenterX(side); ty = l.areaBottom }
+            val rnd = java.util.Random(b.lightningAtMs)
+            path.reset()
+            var x = left + ww * (0.3f + 0.4f * rnd.nextFloat())
+            var y = cloudY + 30f * u
+            path.moveTo(x, y)
+            val segs = 7
+            for (sgm in 1..segs) {
+                val p = sgm / segs.toFloat()
+                x = x + (tx - x) * (1f / (segs - sgm + 1)) + (rnd.nextFloat() - 0.5f) * 60f * u * (1f - p)
+                y = cloudY + 30f * u + (ty - cloudY - 30f * u) * p
+                path.lineTo(x, y)
+            }
+            stroke.color = ColorUtils.withAlpha(0xFF9FC2FF.toInt(), (160 * a).toInt())
+            stroke.strokeWidth = 16f * u
+            canvas.drawPath(path, stroke)
+            stroke.color = ColorUtils.withAlpha(Color.WHITE, (255 * a).toInt())
+            stroke.strokeWidth = 5f * u
+            canvas.drawPath(path, stroke)
+            fill.color = ColorUtils.withAlpha(0xFFDDE8FF.toInt(), (60 * a).toInt())
+            canvas.drawRect(left, l.hudBottom, left + ww, l.height, fill)
+        }
+        // seta da rajada
+        val mv = b.moving
+        if (b.gustT > 0f && mv != null) {
+            blockCenter(l, side, mv)
+            text.textSize = 40f * u
+            text.color = ColorUtils.withAlpha(Color.WHITE, (230 * k).toInt())
+            canvas.drawText(if (b.gustDir > 0f) "»»" else "««", bxy[0], bxy[2] - 50f * u, text)
+            text.color = Color.WHITE
+        }
+    }
+
+    /** Controles Invertidos: setas circulares sobre o bloco enquanto o próximo toque vai virá-lo. */
+    private fun drawInvert(canvas: Canvas, e: VersusEngine, b: Builder, side: Int, time: Float, now: Long) {
+        val mv = b.moving
+        val l = e.layout
+        val u = l.u
+        val col = VersusCurse.INVERT.color
+        val flipAge = (now - b.flipAtMs) / 1000f
+        if (mv != null) blockCenter(l, side, mv) else return
+        val cx = bxy[0]
+        val cy = bxy[1]
+        if (b.flipAtMs > 0L && flipAge < 0.45f) {
+            val p = flipAge / 0.45f
+            stroke.color = ColorUtils.withAlpha(col, (230 * (1f - p)).toInt())
+            stroke.strokeWidth = 7f * u * (1f - p) + 1f
+            canvas.drawCircle(bxy[0], bxy[1], (30f + 110f * p) * u, stroke)
+        }
+        if (!b.invertArmed) return
+        val pulse = 1f + 0.08f * sin(time * 10f)
+        canvas.save()
+        canvas.scale(pulse, pulse, cx, cy)
+        fill.color = 0xCC1A0630.toInt()
+        canvas.drawCircle(cx, cy, 34f * u, fill)
+        stroke.color = col
+        stroke.strokeWidth = 5f * u
+        r1.set(cx - 22f * u, cy - 22f * u, cx + 22f * u, cy + 22f * u)
+        val rot = time * 200f
+        canvas.drawArc(r1, rot, 140f, false, stroke)
+        canvas.drawArc(r1, rot + 180f, 140f, false, stroke)
+        canvas.restore()
+        text.typeface = black; text.textSize = 21f * u; text.color = col
+        canvas.drawText("1º TOQUE VIRA", cx, cy + mv.height * l.k + 70f * u, text)
+        text.color = Color.WHITE
+    }
+
+    /** Selo de ativação: ícone grande da maldição entrando com estouro de anel. */
+    private fun curseStamp(canvas: Canvas, c: VersusCurse, cx: Float, cy: Float, hit: Float, a: Float, u: Float) {
+        val p = (hit / 0.35f).coerceIn(0f, 1f)
+        val sc = 1.7f - 0.7f * easeOutBack(p)
+        val alpha = (255 * a).toInt()
+        if (hit < 0.8f) {
+            val q = hit / 0.8f
+            stroke.color = ColorUtils.withAlpha(c.color, (220 * (1f - q)).toInt())
+            stroke.strokeWidth = 10f * u * (1f - q) + 1f
+            canvas.drawCircle(cx, cy, (60f + 220f * kotlin.math.sqrt(q)) * u, stroke)
+        }
+        canvas.save()
+        canvas.scale(sc, sc, cx, cy)
+        fill.shader = RadialGradient(cx, cy - 20f * u, 70f * u,
+            ColorUtils.withAlpha(c.color, alpha), ColorUtils.withAlpha(ColorUtils.darken(c.color, 0.6f), alpha), Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, 58f * u, fill)
+        fill.shader = null
+        stroke.color = ColorUtils.withAlpha(Color.WHITE, alpha)
+        stroke.strokeWidth = 4f * u
+        canvas.drawCircle(cx, cy, 58f * u, stroke)
+        text.textSize = 62f * u
+        text.alpha = alpha
+        canvas.drawText(c.icon, cx, cy + 22f * u, text)
+        text.alpha = 255
+        canvas.restore()
+    }
+
+    /** Intensidade da maldição: 1 a 3 pontos (e o nome da intensidade, se [label]). */
+    private fun tierPips(canvas: Canvas, tier: CurseTier, cx: Float, cy: Float, color: Int, alpha: Int, u: Float, label: Boolean) {
+        val r = 7f * u
+        val gap = 20f * u
+        val labelW = if (label) { text.typeface = bold; text.textSize = 22f * u; text.measureText(tier.label) + 14f * u } else 0f
+        val total = 2 * gap + labelW
+        var x = cx - total / 2f
+        for (i in 0 until 3) {
+            val on = i < tier.pips
+            fill.color = ColorUtils.withAlpha(if (on) color else 0xFFFFFFFF.toInt(), if (on) alpha else alpha / 4)
+            canvas.drawCircle(x, cy, r, fill)
+            stroke.color = ColorUtils.withAlpha(Color.WHITE, alpha / 2)
+            stroke.strokeWidth = 1.5f * u
+            canvas.drawCircle(x, cy, r, stroke)
+            x += gap
+        }
+        if (label) {
+            text.textAlign = Paint.Align.LEFT
+            text.color = ColorUtils.withAlpha(Color.WHITE, alpha)
+            canvas.drawText(tier.label, x - gap + 16f * u, cy + 8f * u, text)
+            text.textAlign = Paint.Align.CENTER
+            text.color = Color.WHITE
+        }
+    }
+
+    private fun sparkle(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        path.reset()
+        path.moveTo(cx, cy - r)
+        path.lineTo(cx + r * 0.28f, cy - r * 0.28f)
+        path.lineTo(cx + r, cy)
+        path.lineTo(cx + r * 0.28f, cy + r * 0.28f)
+        path.lineTo(cx, cy + r)
+        path.lineTo(cx - r * 0.28f, cy + r * 0.28f)
+        path.lineTo(cx - r, cy)
+        path.lineTo(cx - r * 0.28f, cy - r * 0.28f)
+        path.close()
+        canvas.drawPath(path, fill)
+    }
+
     // ================================================================ HUD
 
     private fun drawHud(canvas: Canvas, e: VersusEngine, now: Long, time: Float) {
@@ -256,13 +682,14 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
             canvas.drawPath(path, fill)
         }
 
-        // chips de efeitos ativos sob cada painel
-        chips(canvas, e.player, l.safeLeft + 14f * u, bottom + 10f * u, u, time)
-        chips(canvas, e.bot, l.width / 2f + gap / 2f, bottom + 10f * u, u, time)
+        // chips de efeitos ativos sob cada painel (somem na finalização)
+        chipsLive = e.phase == VersusEngine.Phase.PLAYING || e.phase == VersusEngine.Phase.COUNTDOWN
+        chips(canvas, e.player, l.safeLeft + 14f * u, l.width / 2f - gap / 2f, bottom + 10f * u, u, time)
+        chips(canvas, e.bot, l.width / 2f + gap / 2f, l.width - l.safeRight - 14f * u, bottom + 10f * u, u, time)
 
         // sair
         quitBounds.set(l.safeLeft + 14f * u, l.height - l.safeBottom - 76f * u, l.safeLeft + 80f * u, l.height - l.safeBottom - 10f * u)
-        if (e.phase != VersusEngine.Phase.FINISHED) {
+        if (e.phase == VersusEngine.Phase.PLAYING || e.phase == VersusEngine.Phase.COUNTDOWN) {
             glass(canvas, quitBounds, 33f * u, 0x8C150A3A.toInt(), 0x55FFFFFF, u)
             text.typeface = black; text.textSize = 30f * u; text.color = 0xDDFFFFFF.toInt()
             canvas.drawText("✕", quitBounds.centerX(), quitBounds.centerY() + 11f * u, text)
@@ -348,18 +775,46 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         }
     }
 
-    private fun chips(canvas: Canvas, b: Builder, left: Float, top: Float, u: Float, time: Float) {
-        var x = left
+    /**
+     * Efeitos ativos sob o painel: cada maldição com ícone, cor e barra de duração (as fortes
+     * com borda pulsando), depois os poderes. Nunca passa da metade da tela de cada lado:
+     * se não couber tudo, o último chip mostra "+N".
+     */
+    private fun chips(canvas: Canvas, b: Builder, left: Float, right: Float, top: Float, u: Float, time: Float) {
         val hgt = 44f * u
-        for (c in VersusCurse.values()) {
-            if (c !in b.activeCurses) continue
-            x = chip(canvas, x, top, hgt, c.icon, c.color, b.curseFraction(c), u, time, danger = true)
-        }
+        val step = hgt * 1.55f + 8f * u
+        val items = ArrayList<Int>(8)
+        if (!chipsLive) return
+        for (c in VersusCurse.values()) if (b.hasCurse(c)) items.add(c.ordinal)
         val pu = b.powerUps
-        if (pu.hasSecondChance) x = chip(canvas, x, top, hgt, "💫", 0xFF7BE8FF.toInt(), 1f, u, time, false)
-        if (pu.extraShields > 0) x = chip(canvas, x, top, hgt, "🛡️", 0xFF7BE8FF.toInt(), 1f, u, time, false)
-        if (pu.isFrozen) x = chip(canvas, x, top, hgt, "❄️", 0xFF7BE8FF.toInt(), pu.freezeTicksRemaining / 300f, u, time, false)
-        if (pu.isAutoPerfectActive) chip(canvas, x, top, hgt, "✨", 0xFFFFE27A.toInt(), 1f, u, time, false)
+        if (pu.hasSecondChance) items.add(-1)
+        if (pu.extraShields > 0) items.add(-2)
+        if (pu.isFrozen) items.add(-3)
+        if (pu.isAutoPerfectActive) items.add(-4)
+        val fit = ((right - left + 8f * u) / step).toInt().coerceAtLeast(1)
+        var x = left
+        for ((i, id) in items.withIndex()) {
+            if (i == fit - 1 && items.size > fit) {
+                chip(canvas, x, top, hgt, "+${items.size - i}", 0xFFFFFFFF.toInt(), 1f, u, time, false)
+                break
+            }
+            x = when (id) {
+                -1 -> chip(canvas, x, top, hgt, "💫", 0xFF7BE8FF.toInt(), 1f, u, time, false)
+                -2 -> chip(canvas, x, top, hgt, "🛡️", 0xFF7BE8FF.toInt(), 1f, u, time, false)
+                -3 -> chip(canvas, x, top, hgt, "❄️", 0xFF7BE8FF.toInt(), pu.freezeTicksRemaining / 300f, u, time, false)
+                -4 -> chip(canvas, x, top, hgt, "✨", 0xFFFFE27A.toInt(), 1f, u, time, false)
+                else -> {
+                    val c = VersusCurse.values()[id]
+                    if (c.tier == CurseTier.STRONG) {
+                        stroke.color = ColorUtils.withAlpha(c.color, (120 + 100 * sin(time * 8f)).toInt().coerceIn(0, 255))
+                        stroke.strokeWidth = 6f * u
+                        r2.set(x - 2f * u, top - 2f * u, x + hgt * 1.55f + 2f * u, top + hgt + 2f * u)
+                        canvas.drawRoundRect(r2, hgt / 2f, hgt / 2f, stroke)
+                    }
+                    chip(canvas, x, top, hgt, c.icon, c.color, b.curseFraction(c), u, time, danger = true)
+                }
+            }
+        }
     }
 
     private fun chip(canvas: Canvas, x: Float, y: Float, h: Float, icon: String, color: Int, frac: Float, u: Float, time: Float, danger: Boolean): Float {
@@ -458,11 +913,12 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
             val maxW = rect.right - tx - 18f * u
             text.textAlign = Paint.Align.LEFT
             text.typeface = black; text.color = Color.WHITE
-            text.textSize = fitSize(name, 31f * u, maxW)
+            text.textSize = fitSize(name, 31f * u, maxW - (if (curse) 70f * u else 0f))
             canvas.drawText(name, tx, rect.top + 52f * u, text)
             text.typeface = medium; text.color = 0xFFE6DBFF.toInt(); text.textSize = 22f * u
             wrapLeft(canvas, desc, tx, rect.top + 86f * u, maxW, 27f * u, 2)
             text.textAlign = Paint.Align.CENTER
+            if (curse) tierPips(canvas, ev.curses[i].tier, rect.right - 52f * u, rect.top + 22f * u, color, 255, u, false)
             canvas.restore()
             canvas.restore()
             y += ch + gapY
@@ -567,58 +1023,95 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         val w = l.width
         val h = l.height
         val t = e.phaseT - RESULT_DELAY
-        val enter = easeOutBack((t / 0.55f).coerceIn(0f, 1f))
+        // entrada em etapas: fundo → título → card → botões
         val a = (t / 0.35f).coerceIn(0f, 1f)
-        resultButtonsActive = t > 0.6f
+        val tTitle = ((t - 0.1f) / 0.45f).coerceIn(0f, 1f)
+        val tCard = ((t - 0.3f) / 0.5f).coerceIn(0f, 1f)
+        val tButtons = ((t - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        resultButtonsActive = tButtons > 0.85f
+        val won = e.playerWon
 
-        // fundo mágico: gradiente + aura
+        // fundo: dourado/magenta na vitória, azul-noite dessaturado na derrota
+        val top = if (won) 0xFF160A3D.toInt() else 0xFF0B0F24.toInt()
+        val mid = if (won) 0xFF3B0F5C.toInt() else 0xFF1B2340.toInt()
+        val bot = if (won) 0xFF7A1A63.toInt() else 0xFF2E2A4A.toInt()
         fill.shader = LinearGradient(0f, 0f, 0f, h,
-            intArrayOf(ColorUtils.withAlpha(0xFF160A3D.toInt(), (200 * a).toInt()), ColorUtils.withAlpha(0xFF3B0F5C.toInt(), (215 * a).toInt()), ColorUtils.withAlpha(0xFF7A1A63.toInt(), (225 * a).toInt())),
+            intArrayOf(ColorUtils.withAlpha(top, (200 * a).toInt()), ColorUtils.withAlpha(mid, (215 * a).toInt()), ColorUtils.withAlpha(bot, (225 * a).toInt())),
             null, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w, h, fill)
-        val won = e.playerWon
         val auraColor = if (won) 0xFFFFD36B.toInt() else 0xFF7B9BFF.toInt()
         val cardTop = max(l.wizardFeetY + 70f * u, h * 0.30f)
-        fill.shader = RadialGradient(w / 2f, cardTop + 60f * u, w * 0.7f, intArrayOf(ColorUtils.withAlpha(auraColor, (120 * a).toInt()), 0x00000000), null, Shader.TileMode.CLAMP)
+
+        // holofote sobre o vencedor
+        val winner = e.winnerWizard
+        if (winner.isVisible) {
+            val hx = winner.x
+            val hy = winner.y - 200f * winner.scale
+            path.reset()
+            path.moveTo(hx - 50f * u, 0f)
+            path.lineTo(hx + 50f * u, 0f)
+            path.lineTo(hx + 230f * winner.scale, winner.y + 60f * winner.scale)
+            path.lineTo(hx - 230f * winner.scale, winner.y + 60f * winner.scale)
+            path.close()
+            fill.shader = LinearGradient(0f, 0f, 0f, winner.y, ColorUtils.withAlpha(auraColor, (70 * a).toInt()), ColorUtils.withAlpha(auraColor, (20 * a).toInt()), Shader.TileMode.CLAMP)
+            canvas.drawPath(path, fill)
+            fill.shader = RadialGradient(hx, hy, 320f * winner.scale, intArrayOf(ColorUtils.withAlpha(auraColor, (110 * a).toInt()), 0x00000000), null, Shader.TileMode.CLAMP)
+            canvas.drawCircle(hx, hy, 320f * winner.scale, fill)
+            fill.shader = null
+        }
+
+        fill.shader = RadialGradient(w / 2f, cardTop + 60f * u, w * 0.7f, intArrayOf(ColorUtils.withAlpha(auraColor, ((if (won) 120 else 60) * a).toInt()), 0x00000000), null, Shader.TileMode.CLAMP)
         canvas.drawCircle(w / 2f, cardTop + 60f * u, w * 0.7f, fill)
         fill.shader = null
-        // raios girando
-        canvas.save()
-        canvas.rotate(time * 8f, w / 2f, cardTop + 60f * u)
-        fill.color = ColorUtils.withAlpha(auraColor, (28 * a).toInt())
-        for (i in 0 until 12) {
-            canvas.rotate(30f, w / 2f, cardTop + 60f * u)
-            path.reset()
-            path.moveTo(w / 2f, cardTop + 60f * u)
-            path.lineTo(w / 2f - 60f * u, cardTop + 60f * u - h)
-            path.lineTo(w / 2f + 60f * u, cardTop + 60f * u - h)
-            path.close()
-            canvas.drawPath(path, fill)
+        if (won) {
+            // raios girando (só na vitória)
+            canvas.save()
+            canvas.rotate(time * 8f, w / 2f, cardTop + 60f * u)
+            fill.color = ColorUtils.withAlpha(auraColor, (28 * a).toInt())
+            for (i in 0 until 12) {
+                canvas.rotate(30f, w / 2f, cardTop + 60f * u)
+                path.reset()
+                path.moveTo(w / 2f, cardTop + 60f * u)
+                path.lineTo(w / 2f - 60f * u, cardTop + 60f * u - h)
+                path.lineTo(w / 2f + 60f * u, cardTop + 60f * u - h)
+                path.close()
+                canvas.drawPath(path, fill)
+            }
+            canvas.restore()
         }
-        canvas.restore()
-        // partículas
+        // partículas subindo
         for (i in 0 until 24) {
             val px = ((i * 0.618f + time * 0.02f * (1 + i % 3)) % 1f) * w
             val py = h - ((time * 0.05f + i * 0.13f) % 1f) * h
-            fill.color = ColorUtils.withAlpha(if (i % 3 == 0) 0xFFFFE27A.toInt() else 0xFFFFFFFF.toInt(), (160 * a * (0.5f + 0.5f * sin(time * 3f + i))).toInt())
+            val c = if (won) (if (i % 3 == 0) 0xFFFFE27A.toInt() else 0xFFFFFFFF.toInt()) else 0xFF9DB4FF.toInt()
+            fill.color = ColorUtils.withAlpha(c, ((if (won) 160 else 90) * a * (0.5f + 0.5f * sin(time * 3f + i))).toInt())
             canvas.drawCircle(px, py, (2f + i % 3) * u, fill)
         }
 
-        canvas.save()
         val cx = w / 2f
-        canvas.translate(0f, (1f - enter) * 80f * u)
-        canvas.scale(0.85f + 0.15f * enter, 0.85f + 0.15f * enter, cx, cardTop + 300f * u)
-        canvas.saveLayerAlpha(0f, 0f, w, h, (255 * a).toInt())
+        // título: "carimba" na tela
+        if (tTitle > 0f) {
+            val sc = 2.2f - 1.2f * easeOutBack(tTitle)
+            val ta = (255 * (tTitle / 0.4f).coerceIn(0f, 1f)).toInt()
+            canvas.save()
+            canvas.scale(sc, sc, cx, cardTop + 60f * u)
+            val title = if (won) "VITÓRIA!" else "DERROTA"
+            bigText(canvas, title, cx, cardTop + 90f * u, 112f * u,
+                if (won) 0xFFFFF4B8.toInt() else 0xFFE9E1FF.toInt(), if (won) 0xFFFFB02E.toInt() else 0xFF9B7BFF.toInt(), ta)
+            canvas.restore()
+            val winSkin = WizardSkin.of(winner.skinColor).title
+            val who = if (won) "$winSkin venceu: você ganhou o duelo!" else "$winSkin (Bot · ${e.difficulty.label}) venceu o duelo"
+            text.typeface = bold; text.color = ColorUtils.withAlpha(0xFFF2E8FF.toInt(), ta)
+            text.textSize = fitSize(who, 28f * u, w - 60f * u)
+            canvas.drawText(who, cx, cardTop + 140f * u, text)
+            text.color = Color.WHITE
+        }
 
-        // título
-        val title = if (won) "VITÓRIA!" else "DERROTA"
-        bigText(canvas, title, cx, cardTop + 90f * u, 112f * u,
-            if (won) 0xFFFFF4B8.toInt() else 0xFFE9E1FF.toInt(), if (won) 0xFFFFB02E.toInt() else 0xFF9B7BFF.toInt(), 255)
-        text.typeface = bold; text.textSize = 28f * u; text.color = 0xFFF2E8FF.toInt()
-        canvas.drawText(if (won) "Seu mago venceu o duelo!" else "O mago rival venceu desta vez...", cx, cardTop + 140f * u, text)
-
-        // card de estatísticas (vidro)
+        // card de estatísticas (vidro), entrando de baixo
         val cw = min(w - 60f * u, 820f * u)
+        canvas.save()
+        canvas.translate(0f, (1f - easeOutBack(tCard)) * 120f * u)
+        canvas.saveLayerAlpha(0f, 0f, w, h, (255 * tCard).toInt())
         r1.set(cx - cw / 2f, cardTop + 170f * u, cx + cw / 2f, cardTop + 470f * u)
         stroke.color = ColorUtils.withAlpha(auraColor, 90); stroke.strokeWidth = 12f * u
         canvas.drawRoundRect(r1, 40f * u, 40f * u, stroke)
@@ -628,17 +1121,48 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         statColumn(canvas, e.bot, "BOT · ${e.difficulty.label}", 0xFFFF4F9A.toInt(), r1.right - colW / 2f, r1.top, !won, u)
         stroke.color = 0x33FFFFFF; stroke.strokeWidth = 2f * u
         canvas.drawLine(cx, r1.top + 30f * u, cx, r1.bottom - 30f * u, stroke)
+        val secs = e.matchTime.toInt()
+        text.typeface = medium; text.textSize = 23f * u; text.color = 0xFFD9CCFF.toInt()
+        canvas.drawText("⏱ Partida de %d:%02d".format(secs / 60, secs % 60), cx, r1.bottom + 30f * u, text)
+        text.color = Color.WHITE
+        canvas.restore()
+        canvas.restore()
 
-        var by = r1.bottom + 40f * u
-        if (e.reward > 0) {
-            r2.set(cx - 130f * u, by, cx + 130f * u, by + 60f * u)
-            glass(canvas, r2, 30f * u, 0xC03A2A08.toInt(), 0xFFFFE27A.toInt(), u)
-            text.typeface = black; text.textSize = 30f * u; text.color = 0xFFFFE27A.toInt()
-            canvas.drawText("+${e.reward} 💎", cx, r2.centerY() + 11f * u, text)
+        var by = r1.bottom + 56f * u
+        // botões: aparecem por último, com um "pulo"
+        val bs = 0.6f + 0.4f * easeOutBack(tButtons)
+        canvas.save()
+        canvas.saveLayerAlpha(0f, 0f, w, h, (255 * tButtons).toInt())
+        // prêmios: moedas (vitória) e XP do Passe de Batalha
+        val xpLabel = passXpLabel
+        val pills = (if (e.reward > 0) 1 else 0) + (if (xpLabel != null) 1 else 0)
+        if (pills > 0) {
+            val pw = 250f * u
+            var px = cx - (pills * pw + (pills - 1) * 20f * u) / 2f
+            if (e.reward > 0) {
+                r2.set(px, by, px + pw, by + 60f * u)
+                canvas.save()
+                canvas.scale(bs, bs, r2.centerX(), r2.centerY())
+                glass(canvas, r2, 30f * u, 0xC03A2A08.toInt(), 0xFFFFE27A.toInt(), u)
+                text.typeface = black; text.textSize = 30f * u; text.color = 0xFFFFE27A.toInt()
+                canvas.drawText("+${e.reward} 💎", r2.centerX(), r2.centerY() + 11f * u, text)
+                canvas.restore()
+                px += pw + 20f * u
+            }
+            if (xpLabel != null) {
+                r2.set(px, by, px + pw, by + 60f * u)
+                canvas.save()
+                canvas.scale(bs, bs, r2.centerX(), r2.centerY())
+                glass(canvas, r2, 30f * u, 0xC0401060.toInt(), 0xFFFF8FD0.toInt(), u)
+                text.typeface = black; text.textSize = fitSize(xpLabel, 28f * u, pw - 30f * u); text.color = 0xFFFFC2F0.toInt()
+                canvas.drawText(xpLabel, r2.centerX(), r2.centerY() + 10f * u, text)
+                canvas.restore()
+            }
             by += 84f * u
         }
-        // botões
-        playAgainBounds.set(cx - 260f * u, by, cx + 260f * u, by + 110f * u)
+        playAgainBounds.set(cx - 270f * u, by, cx + 270f * u, by + 110f * u)
+        canvas.save()
+        canvas.scale(bs * (1f + 0.025f * sin(time * 4f)), bs, playAgainBounds.centerX(), playAgainBounds.centerY())
         stroke.color = 0x66FF7AD9; stroke.strokeWidth = 14f * u
         canvas.drawRoundRect(playAgainBounds, 55f * u, 55f * u, stroke)
         fill.shader = LinearGradient(playAgainBounds.left, 0f, playAgainBounds.right, 0f, 0xFFFF4FA3.toInt(), 0xFF9B4DFF.toInt(), Shader.TileMode.CLAMP)
@@ -646,18 +1170,67 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         fill.shader = null
         stroke.color = 0xCCFFFFFF.toInt(); stroke.strokeWidth = 3f * u
         canvas.drawRoundRect(playAgainBounds, 55f * u, 55f * u, stroke)
-        text.typeface = black; text.textSize = 38f * u; text.color = Color.WHITE
-        canvas.drawText("⚔ REVANCHE", cx, playAgainBounds.centerY() + 13f * u, text)
+        text.typeface = black; text.color = Color.WHITE
+        val again = "⚔ JOGAR NOVAMENTE"
+        text.textSize = fitSize(again, 38f * u, playAgainBounds.width() - 50f * u)
+        canvas.drawText(again, cx, playAgainBounds.centerY() + 13f * u, text)
+        canvas.restore()
         menuBounds.set(cx - 170f * u, playAgainBounds.bottom + 24f * u, cx + 170f * u, playAgainBounds.bottom + 104f * u)
+        canvas.save()
+        canvas.scale(bs, bs, menuBounds.centerX(), menuBounds.centerY())
         glass(canvas, menuBounds, 40f * u, 0x80FFFFFF.toInt() and 0x55FFFFFF, 0x88FFFFFF.toInt(), u)
         text.typeface = bold; text.textSize = 30f * u
         canvas.drawText("MENU", cx, menuBounds.centerY() + 11f * u, text)
+        canvas.restore()
+        canvas.restore()
+        canvas.restore()
+    }
 
-        canvas.restore()
-        canvas.restore()
-        // os botões se movem com a animação de entrada: compensa as áreas de toque
-        val dy = (1f - enter) * 80f * u
-        playAgainBounds.offset(0f, dy); menuBounds.offset(0f, dy)
+    /** Por cima dos magos no resultado: coroa no vencedor e confete (vitória) ou garoa (derrota). */
+    private fun drawResultFront(canvas: Canvas, e: VersusEngine, time: Float) {
+        val l = e.layout
+        val u = l.u
+        val t = e.phaseT - RESULT_DELAY
+        val a = (t / 0.35f).coerceIn(0f, 1f)
+        val winner = e.winnerWizard
+        if (winner.isVisible && t > 0.4f) {
+            val k = easeOutBack(((t - 0.4f) / 0.4f).coerceIn(0f, 1f))
+            val crownY = winner.y - 470f * winner.scale + sin(time * 3f) * 6f * u - (1f - k) * 80f * u
+            text.textSize = 64f * u * winner.scale / max(0.2f, l.stripScale) * 0.42f + 20f * u
+            text.alpha = (255 * k.coerceIn(0f, 1f)).toInt()
+            canvas.drawText("👑", winner.x, crownY, text)
+            text.alpha = 255
+        }
+        val w = l.width
+        val h = l.height
+        if (e.playerWon) {
+            // confete caindo, girando
+            val colors = intArrayOf(0xFFFFD34A.toInt(), 0xFFFF4FA3.toInt(), 0xFF7BE8FF.toInt(), 0xFF7CFFCB.toInt(), 0xFFB87BFF.toInt())
+            for (i in 0 until 46) {
+                val speed = 0.16f + (i % 5) * 0.03f
+                val p = (t * speed + i * 0.0731f) % 1.15f - 0.1f
+                val x = ((i * 0.618f) % 1f) * w + sin(t * 2f + i) * 30f * u
+                val y = p * h
+                fill.color = ColorUtils.withAlpha(colors[i % colors.size], (230 * a).toInt())
+                canvas.save()
+                canvas.rotate(t * (180f + i * 7f) + i * 40f, x, y)
+                val fw = (10f + (i % 3) * 3f) * u
+                val fh = fw * (0.4f + 0.6f * kotlin.math.abs(sin(t * 5f + i)))
+                r2.set(x - fw / 2f, y - fh / 2f, x + fw / 2f, y + fh / 2f)
+                canvas.drawRect(r2, fill)
+                canvas.restore()
+            }
+        } else {
+            // garoa fina e azulada: derrota sem perder a identidade do jogo
+            stroke.strokeWidth = 2f * u
+            stroke.color = ColorUtils.withAlpha(0xFFB8CCFF.toInt(), (70 * a).toInt())
+            for (i in 0 until 30) {
+                val p = (t * 0.45f + i * 0.0937f) % 1f
+                val x = ((i * 0.381f) % 1f) * w
+                val y = p * h
+                canvas.drawLine(x, y, x - 6f * u, y + 26f * u, stroke)
+            }
+        }
     }
 
     private fun statColumn(canvas: Canvas, b: Builder, name: String, accent: Int, cx: Float, top: Float, winner: Boolean, u: Float) {
@@ -882,6 +1455,10 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
     }
 
     companion object {
-        const val RESULT_DELAY = 1.6f
+        /** O resultado entra logo depois da finalização (a cinemática já fez a pausa dramática). */
+        const val RESULT_DELAY = 0.35f
+        /** Tremor e clarão da tela no impacto do golpe final (s). */
+        const val SHAKE_TIME = 0.45f
+        const val FLASH_TIME = 0.25f
     }
 }
