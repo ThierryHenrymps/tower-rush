@@ -102,11 +102,11 @@ class Wizard {
     /** Arco-íris de vitória do Mago Arco-íris (s) — -1 = inativo. */
     private var rainbowArcT = -1f
 
-    /** Efeito especial ao subir na nuvem (só a Nuvem Rosa e Roxa tem um). */
+    /** Efeito especial ao subir na nuvem (só as nuvens especiais têm um). */
     fun mountFx() {
-        if (cloudStyle != CloudStyle.AURORA) return
+        if (!cloudStyle.special) return
         mountT = 0f
-        val cols = AURORA_SPARKS
+        val cols = if (cloudStyle == CloudStyle.TIDAL) TIDAL_SPARKS else AURORA_SPARKS
         repeat(16) {
             val a = it * (2f * PI.toFloat() / 16f)
             spawn(x + cos(a) * 60f * scale, y + 20f * scale, cos(a) * 6f * scale, sin(a) * 2.2f * scale - 1.5f * scale, cols, 0)
@@ -2332,6 +2332,15 @@ class Wizard {
         canvas.restore()
     }
 
+    /** Só o efeito animado, centrado na origem (cards da aba Cometas). */
+    fun drawAuraOnly(canvas: Canvas) {
+        canvas.save()
+        canvas.translate(0f, 180f)
+        drawAura(canvas, behind = true, size = CARD_AURA_SIZE)
+        drawAura(canvas, behind = false, size = CARD_AURA_SIZE)
+        canvas.restore()
+    }
+
     private fun drawCharacter(canvas: Canvas) {
         val ps = pose
         canvas.save()
@@ -2422,6 +2431,7 @@ class Wizard {
 
     private fun drawCloudBack(canvas: Canvas) {
         if (shownCloud == CloudStyle.AURORA) { drawAuroraBack(canvas); return }
+        if (shownCloud == CloudStyle.TIDAL) { drawTidalBack(canvas); return }
         val pulse = 0.75f + 0.25f * sin(clock * 2.4f)
         canvas.save()
         canvas.scale(1f, 0.38f)
@@ -2455,6 +2465,7 @@ class Wizard {
     }
 
     private fun drawCloudFront(canvas: Canvas) {
+        if (shownCloud == CloudStyle.TIDAL) { drawTidalFront(canvas); return }
         if (shownCloud == CloudStyle.AURORA) {
             drawAuroraFront(canvas)
             if (skin.look == WizardLook.AQUA) drawCloudWater(canvas)
@@ -4299,27 +4310,142 @@ class Wizard {
         }
     }
 
-    /** Anel de luz ao "subir" na Nuvem Rosa e Roxa. */
+    // ---------------------------------------------------------------- Nuvem Azul e Roxa (pacote do Maré)
+
+    /** Onda fechada por baixo, para desenhar água em camadas dentro da nuvem. */
+    private fun wavePath(p: Path, base: Float, amp: Float, speed: Float, phase: Float) {
+        p.reset()
+        p.moveTo(-180f, base + sin(phase - 180f * 0.045f + clock * speed) * amp)
+        var wx = -180f
+        while (wx < 180f) {
+            wx += 12f
+            p.lineTo(wx, base + sin(phase + wx * 0.045f + clock * speed) * amp)
+        }
+        p.lineTo(180f, 160f); p.lineTo(-180f, 160f); p.close()
+    }
+
+    private fun drawTidalBack(canvas: Canvas) {
+        val pulse = 0.7f + 0.3f * sin(clock * 2f)
+        canvas.save()
+        canvas.scale(1f, 0.42f)
+        softGlow(canvas, -40f, 115f, 200f, 0xFF3FC7F0.toInt(), (125 * pulse).toInt())
+        softGlow(canvas, 50f, 120f, 190f, 0xFF8A5CFF.toInt(), (125 * pulse).toInt())
+        canvas.restore()
+
+        // fios de água que escorrem para os lados
+        stroke.shader = null
+        for (i in 0 until 4) {
+            val ph = (clock * 0.4f + i * 0.25f) % 1f
+            val side = if (i % 2 == 0) -1f else 1f
+            val sx = side * (108f + ph * 74f)
+            val sy = 48f + i * 8f + sin(ph * 6.28f) * 9f
+            stroke.color = withAlpha(if (i % 2 == 0) 0xFF7DF2FF.toInt() else 0xFFB79CFF.toInt(), (190 * (1f - ph)).toInt())
+            stroke.strokeWidth = 6f * (1f - ph * 0.6f)
+            path2.reset()
+            path2.moveTo(sx, sy)
+            path2.quadTo(sx + side * 24f, sy - 12f * (1f - ph), sx + side * 50f * (1f - ph), sy + 5f)
+            canvas.drawPath(path2, stroke)
+        }
+
+        val back = cloudBackPath()
+        fill.color = Color.BLACK
+        fill.shader = TIDAL_BACK
+        canvas.drawPath(back, fill)
+        fill.shader = null
+        stroke.color = TIDAL_INK
+        stroke.strokeWidth = 5f
+        canvas.drawPath(back, stroke)
+        for (i in 0 until 2) {
+            val side = if (i == 0) -1f else 1f
+            val wob = sin(clock * 1.8f + i * 2f) * 5f
+            rect.set(side * 128f - 20f + wob, 30f + wob * 0.4f, side * 128f + 20f + wob, 44f + wob * 0.4f)
+            fill.color = if (i == 0) 0xFF6FDCFF.toInt() else 0xFFA58BFF.toInt()
+            canvas.drawOval(rect, fill)
+            stroke.strokeWidth = 3.5f
+            canvas.drawOval(rect, stroke)
+        }
+    }
+
+    private fun drawTidalFront(canvas: Canvas) {
+        val front = cloudFrontPath()
+        val pulse = 0.5f + 0.5f * sin(clock * 2f)
+        fill.color = Color.BLACK
+        fill.shader = TIDAL_FRONT
+        canvas.drawPath(front, fill)
+        fill.shader = null
+        canvas.save()
+        canvas.clipPath(front)
+        // três camadas de ondas em velocidades diferentes, com crista clara
+        for (i in 0 until 3) {
+            wavePath(path2, 26f + i * 19f, 6f - i, if (i % 2 == 0) 2.2f + i * 0.4f else -2.6f, i * 2.1f)
+            fill.color = TIDAL_WAVES[i]
+            canvas.drawPath(path2, fill)
+            stroke.color = withAlpha(0xFFC9FBFF.toInt(), 170 - i * 40)
+            stroke.strokeWidth = 3f
+            canvas.drawPath(path2, stroke)
+        }
+        // bolhas subindo por dentro
+        for (i in 0 until 5) {
+            val ph = (clock * 0.35f + i * 0.21f) % 1f
+            stroke.color = withAlpha(Color.WHITE, (200 * sin(ph * PI.toFloat())).toInt())
+            stroke.strokeWidth = 2.5f
+            canvas.drawCircle(-88f + i * 44f + sin(clock * 2f + i) * 5f, 78f - ph * 74f, 3.5f + i % 3 * 2f, stroke)
+        }
+        canvas.restore()
+        stroke.color = TIDAL_INK
+        stroke.strokeWidth = 5f
+        canvas.drawPath(front, stroke)
+        stroke.color = withAlpha(0xFF9FF4FF.toInt(), (130 + 90 * pulse).toInt())
+        stroke.strokeWidth = 2.5f
+        canvas.drawPath(front, stroke)
+
+        stroke.color = Color.WHITE
+        stroke.strokeWidth = 5f
+        rect.set(-86f, 6f, -50f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
+        rect.set(-40f, 10f, -2f, 46f); canvas.drawArc(rect, 205f, 70f, false, stroke)
+        rect.set(12f, 10f, 50f, 46f); canvas.drawArc(rect, 210f, 60f, false, stroke)
+
+        // gotas que saltam e partículas brilhantes ao redor
+        for (i in 0 until 4) {
+            val ph = (clock * 0.5f + i * 0.27f) % 1f
+            val side = if (i % 2 == 0) -1f else 1f
+            val gx = side * (70f + i * 12f + ph * 46f)
+            val gy = 22f - sin(ph * PI.toFloat()) * 44f + ph * 30f
+            dropPath(path2, gx, gy, 5f + i % 2 * 2f)
+            fill.color = withAlpha(if (i % 2 == 0) 0xFF8DF0FF.toInt() else 0xFFB79CFF.toInt(), (255 * sin(ph * PI.toFloat())).toInt())
+            canvas.drawPath(path2, fill)
+        }
+        for (i in 0 until 8) {
+            val ang = clock * (0.6f + (i % 3) * 0.15f) + i * 0.785f
+            val tw = 0.5f + 0.5f * sin(clock * 3.6f + i * 1.7f)
+            fill.color = withAlpha(TIDAL_SPARKS[i % TIDAL_SPARKS.size], (90 + 150 * tw).toInt())
+            drawSparkle(canvas, cos(ang) * (152f + (i % 2) * 22f), 40f + sin(ang) * 46f, 4f + 5f * tw)
+        }
+    }
+
+    /** Anel de luz ao "subir" numa nuvem especial. */
     private fun drawMountRing(canvas: Canvas) {
-        if (mountT < 0f || cloudStyle != CloudStyle.AURORA) return
+        if (mountT < 0f || !cloudStyle.special) return
+        val tidal = cloudStyle == CloudStyle.TIDAL
         val p = mountT / MOUNT_TIME
         val a = ((1f - p) * 230).toInt()
         canvas.save()
         canvas.scale(1f, 0.36f)
         stroke.shader = null
-        stroke.color = withAlpha(0xFFFF8FD0.toInt(), a)
+        stroke.color = withAlpha(if (tidal) 0xFF5FE6FF.toInt() else 0xFFFF8FD0.toInt(), a)
         stroke.strokeWidth = 14f * (1f - p) + 2f
         canvas.drawCircle(0f, 120f, 90f + 220f * p, stroke)
-        stroke.color = withAlpha(0xFFC7A2FF.toInt(), a)
+        stroke.color = withAlpha(if (tidal) 0xFF9B7BFF.toInt() else 0xFFC7A2FF.toInt(), a)
         stroke.strokeWidth = 8f * (1f - p) + 1f
         canvas.drawCircle(0f, 120f, 60f + 160f * p, stroke)
         canvas.restore()
-        softGlow(canvas, 0f, 40f, 180f, 0xFFFFC2EC.toInt(), (160 * (1f - p)).toInt())
+        softGlow(canvas, 0f, 40f, 180f, if (tidal) 0xFF9FE8FF.toInt() else 0xFFFFC2EC.toInt(), (160 * (1f - p)).toInt())
     }
 
     // ---------------------------------------------------------------- auras (cosmético)
 
-    private fun drawAura(canvas: Canvas, behind: Boolean) {
+    /** [size] amplia só as partículas (nos cards elas precisam ser maiores para aparecer). */
+    private fun drawAura(canvas: Canvas, behind: Boolean, size: Float = 1f) {
         when (auraStyle) {
             AuraStyle.NONE -> {}
             AuraStyle.STARS -> for (i in 0 until 5) {
@@ -4330,8 +4456,17 @@ class Wizard {
                 val sx = cos(ang) * 175f
                 val sy = -170f + sin(ang) * 70f
                 val tw = 0.6f + 0.4f * sin(clock * 5f + i)
-                fill.color = withAlpha(0xFFFFE27A.toInt(), ((if (back) 120 else 230) * tw).toInt())
-                drawStar(canvas, sx, sy, (if (back) 8f else 12f) * tw, clock * 2f + i)
+                val a = ((if (back) 150 else 255) * (0.5f + 0.5f * tw)).toInt()
+                val r = (if (back) 9f else 14f) * tw * size
+                path2.reset()
+                starPath(path2, sx, sy, r, clock * 2f + i)
+                fill.color = withAlpha(0xFFFFE27A.toInt(), a)
+                canvas.drawPath(path2, fill)
+                // contorno fino e proporcional: um grosso esconderia o dourado
+                stroke.shader = null
+                stroke.color = withAlpha(0xFFB8701A.toInt(), a)
+                stroke.strokeWidth = r * 0.13f
+                canvas.drawPath(path2, stroke)
             }
             AuraStyle.PETALS -> if (!behind) for (i in 0 until 6) {
                 // pétalas caindo devagar, balançando
@@ -4342,9 +4477,40 @@ class Wizard {
                 canvas.save()
                 canvas.rotate(sin(clock * 2f + i) * 40f + i * 30f, px2, py2)
                 fill.color = withAlpha(PETAL_COLORS[i % PETAL_COLORS.size], (220 * a).toInt())
-                rect.set(px2 - 7f, py2 - 11f, px2 + 7f, py2 + 11f)
+                rect.set(px2 - 7f * size, py2 - 11f * size, px2 + 7f * size, py2 + 11f * size)
                 canvas.drawOval(rect, fill)
                 canvas.restore()
+            }
+            AuraStyle.TIDAL -> for (i in 0 until 2) {
+                // dois cometas de água em órbita: cauda longa do ciano ao roxo, soltando gotas
+                val ang = clock * 1.25f + i * PI.toFloat()
+                for (k in TIDAL_TAIL - 1 downTo 0) {
+                    val a2 = ang - k * 0.075f
+                    if ((sin(a2) < 0f) != behind) continue
+                    val f = 1f - k / TIDAL_TAIL.toFloat()
+                    val sx = cos(a2) * 188f
+                    val sy = -180f + sin(a2) * 84f + sin(clock * 5f + k * 0.55f) * 4f * (1f - f)
+                    val c = lerpTidal(1f - f)
+                    val dim = if (behind) 0.55f else 1f
+                    fill.color = withAlpha(c, (70 * f * dim).toInt())
+                    canvas.drawCircle(sx, sy, 19f * f * size, fill)
+                    fill.color = withAlpha(c, (235 * f * dim).toInt())
+                    canvas.drawCircle(sx, sy, 10.5f * f * size, fill)
+                    if (k % 5 == 3) {
+                        val ph = (clock * 1.1f + k * 0.13f + i * 0.5f) % 1f
+                        dropPath(path2, sx, sy + 34f * ph, 4.5f * (1f - ph * 0.5f) * size)
+                        fill.color = withAlpha(0xFFA6F5FF.toInt(), (210 * (1f - ph) * dim).toInt())
+                        canvas.drawPath(path2, fill)
+                    }
+                }
+                if ((sin(ang) < 0f) == behind) {
+                    val hx = cos(ang) * 188f
+                    val hy = -180f + sin(ang) * 84f
+                    softGlow(canvas, hx, hy, 46f * size, 0xFF5FE6FF.toInt(), if (behind) 110 else 200)
+                    fill.color = withAlpha(Color.WHITE, if (behind) 170 else 255)
+                    canvas.drawCircle(hx, hy, 8f * size, fill)
+                    drawSparkle(canvas, hx, hy, (17f + 4f * sin(clock * 7f + i)) * size)
+                }
             }
             AuraStyle.COMETS -> for (i in 0 until 3) {
                 // cometas em órbita com cauda
@@ -4356,7 +4522,7 @@ class Wizard {
                     val sx = cos(a2) * 185f
                     val sy = -180f + sin(a2) * 80f
                     fill.color = withAlpha(if (k == 0) Color.WHITE else skin.glow, ((if (back) 120 else 220) * (1f - k / 8f)).toInt())
-                    canvas.drawCircle(sx, sy, (if (k == 0) 9f else 7f - k * 0.7f) * (if (back) 0.7f else 1f), fill)
+                    canvas.drawCircle(sx, sy, (if (k == 0) 9f else 7f - k * 0.7f) * (if (back) 0.7f else 1f) * size, fill)
                 }
             }
         }
@@ -4661,6 +4827,18 @@ class Wizard {
     // ---------------------------------------------------------------- primitivas
 
     /** Gota d'água com centro do bojo em (cx, cy) e raio r (ponta para cima). */
+    /** Ciano → azul → roxo, ao longo da cauda do cometa de água (0..1). */
+    private fun lerpTidal(k: Float): Int {
+        val a = if (k < 0.5f) 0xFF6FF0FF.toInt() else 0xFF4A8CFF.toInt()
+        val b = if (k < 0.5f) 0xFF4A8CFF.toInt() else 0xFFA05CFF.toInt()
+        val t = (if (k < 0.5f) k else k - 0.5f) * 2f
+        return Color.rgb(
+            (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+            (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt()
+        )
+    }
+
     private fun dropPath(p: Path, cx: Float, cy: Float, r: Float) {
         p.reset()
         p.moveTo(cx, cy - r * 2.1f)
@@ -4827,9 +5005,17 @@ class Wizard {
         const val CLOUD_INK = 0xFF7563B3.toInt()
         const val MOUNT_TIME = 0.9f
         const val CLOUD_SWAP_HALF = 0.16f
+        const val CARD_AURA_SIZE = 2.6f
         const val RAINBOW_ARC_TIME = 2.2f
         const val AURORA_INK = 0xFF6A3596.toInt()
         val AURORA_SPARKS = intArrayOf(0xFFFFC2EC.toInt(), 0xFFE0B8FF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF8FD0.toInt(), 0xFFB98CFF.toInt())
+        val TIDAL_SPARKS = intArrayOf(0xFF9FF4FF.toInt(), 0xFFC3B0FF.toInt(), 0xFFFFFFFF.toInt(), 0xFF4FD2FF.toInt(), 0xFF9B7BFF.toInt())
+        val TIDAL_WAVES = intArrayOf(0x8840C8FF.toInt(), 0x884C7CF5.toInt(), 0x997446E0.toInt())
+        val TIDAL_INK = 0xFF1B1F6B.toInt()
+        const val TIDAL_TAIL = 20
+        val TIDAL_BACK: Shader = LinearGradient(-150f, 0f, 150f, 0f, 0xFF3FA9F0.toInt(), 0xFF6A48D8.toInt(), Shader.TileMode.CLAMP)
+        val TIDAL_FRONT: Shader = LinearGradient(-160f, -10f, 160f, 90f,
+            intArrayOf(0xFFB5F6FF.toInt(), 0xFF6FCBFF.toInt(), 0xFF8E8CFF.toInt(), 0xFFA06BFF.toInt()), null, Shader.TileMode.CLAMP)
         val PETAL_COLORS = intArrayOf(0xFFFF9EC7.toInt(), 0xFFFFC7DD.toInt(), 0xFFFFE3EE.toInt())
         const val CLOUD_BACK = 0xFFE6DCFF.toInt()
         const val CLOUD_BACK_SHADE = 0xFFC8B6F2.toInt()

@@ -1005,7 +1005,7 @@ class UIRenderer(private val storeManager: StoreManager) {
                     canvas.drawText(tag, r.left + 28f * u, fy + 2f * u, textPaint)
                 } else {
                     textPaint.color = 0xFFFFE27A.toInt()
-                    canvas.drawText("⭐ ${storeManager.priceLabel(theme) ?: "Premium"}", r.left + 28f * u, fy + 2f * u, textPaint)
+                    canvas.drawText("⭐ EM BREVE", r.left + 28f * u, fy + 2f * u, textPaint)
                 }
             } else if (unlocked) {
                 textPaint.typeface = mediumFace

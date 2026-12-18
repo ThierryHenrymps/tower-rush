@@ -59,7 +59,6 @@ class StoreManager(private val prefs: GamePreferences, private val cosmetics: Co
     /** Tema premium liberado só pela flag de teste (para a loja sinalizar isso). */
     fun isPreviewOnly(theme: Theme): Boolean = premiumItem(theme)?.let { cosmetics.isPreviewOnly(it) } ?: false
 
-    fun priceLabel(theme: Theme): String? = premiumItem(theme)?.let { cosmetics.priceLabel(it) }
 
     /** Tema equipado; se for premium e não estiver mais liberado, volta ao padrão. */
     fun getCurrentTheme(): Theme {

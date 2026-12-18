@@ -17,7 +17,11 @@ import com.henry.towerrush.cosmetics.CosmeticItem
 import com.henry.towerrush.cosmetics.CosmeticTier
 import com.henry.towerrush.cosmetics.CosmeticsManager
 import com.henry.towerrush.cosmetics.EntitlementStore
-import com.henry.towerrush.cosmetics.UnavailableBillingGateway
+import com.henry.towerrush.cosmetics.Offer
+import com.henry.towerrush.cosmetics.PlayBillingGateway
+import com.henry.towerrush.cosmetics.PlayStoreClient
+import com.henry.towerrush.cosmetics.PurchaseEvent
+import com.henry.towerrush.cosmetics.ReceiptVerifier
 import com.henry.towerrush.media.aquatic.WaterBuildFx
 import com.henry.towerrush.arena.ArenaRenderer
 import com.henry.towerrush.data.BotRankingManager
@@ -26,6 +30,7 @@ import com.henry.towerrush.entities.Block
 import com.henry.towerrush.entities.IsoProjection
 import com.henry.towerrush.entities.Tower
 import com.henry.towerrush.entities.Wizard
+import com.henry.towerrush.entities.AuraStyle
 import com.henry.towerrush.entities.CloudStyle
 import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.media.SoundManager
@@ -59,10 +64,15 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var gameThread: Thread? = null
     @Volatile private var isRunning = false
     private val prefs = GamePreferences(context)
-    /** Cosméticos: catálogo + posse verificada + loja (Billing ainda não integrado: nada é cobrado). */
+    /** Cosméticos: catálogo + posse comprovada por recibo + loja do Google Play. */
+    private val entitlements = EntitlementStore(context, ReceiptVerifier(BuildConfig.PLAY_LICENSE_KEY, context.packageName))
     private val cosmetics = CosmeticsManager(
-        prefs, EntitlementStore(context), UnavailableBillingGateway(), BuildConfig.PREMIUM_PREVIEW_UNLOCK
+        prefs, entitlements,
+        PlayBillingGateway(PlayStoreClient(context), entitlements, CosmeticCatalog.productIds).also { it.listener = ::onPurchaseEvent },
+        BuildConfig.PREMIUM_PREVIEW_UNLOCK
     )
+    /** Compra aprovada fora da tela de magos: a animação espera o jogador abri-la. */
+    private var unlockToShow = false
     private val storeManager = StoreManager(prefs, cosmetics)
     /** Passe de Batalha 100% gratuito (XP de partidas + missões diárias). */
     private val battlePass = BattlePassManager(prefs, cosmetics)
@@ -370,10 +380,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         // cosméticos do passe (nuvem e aura) no mago do jogador, em todos os modos
         val cloud = cosmetics.equippedCloud
         val aura = cosmetics.equippedAura
-        // (na aba Nuvens, o mago grande mostra a nuvem em prévia, sem equipar)
-        val previewing = engine.state == GameState.WIZARD_SKIN && skinScreen.tab == WizardSkinScreen.Tab.CLOUDS
-        engine.wizard.cloudStyle = if (previewing) CloudStyle.of(cloudPreview.styleId) else cloud
-        engine.wizard.auraStyle = aura
+        // (nas abas Nuvens e Cometas, o mago grande mostra o item em prévia, sem equipar)
+        val tab = if (engine.state == GameState.WIZARD_SKIN) skinScreen.tab else null
+        // (no Mago Maré à venda, mostra o pacote inteiro funcionando junto)
+        val pack = tab == WizardSkinScreen.Tab.WIZARDS && skinPreviewId == CosmeticCatalog.WIZARD_AQUA.id &&
+            !cosmetics.isUnlocked(CosmeticCatalog.WIZARD_AQUA)
+        engine.wizard.cloudStyle = if (pack) CloudStyle.TIDAL else if (tab == WizardSkinScreen.Tab.CLOUDS) CloudStyle.of(cloudPreview.styleId) else cloud
+        engine.wizard.auraStyle = if (pack) AuraStyle.TIDAL else if (tab == WizardSkinScreen.Tab.EFFECTS) AuraStyle.of(effectPreview.styleId) else aura
         versus.playerWizard.cloudStyle = cloud; versus.playerWizard.auraStyle = aura
         soundManager.update()
         waterFx.update()
@@ -645,11 +658,15 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.WIZARD_SKIN -> {
                 val t = frameTime / 1000f
                 val skin = WizardSkin.of(skinPreviewId)
-                skinScreen.drawBackdrop(canvas, skin, cloudPreview, t)
+                skinScreen.drawBackdrop(canvas, skin, when (skinScreen.tab) {
+                    WizardSkinScreen.Tab.CLOUDS -> cloudPreview
+                    WizardSkinScreen.Tab.EFFECTS -> effectPreview
+                    WizardSkinScreen.Tab.WIZARDS -> null
+                }, t)
                 drawSkinDemo(canvas)
                 waterFx.draw(canvas)
                 wizard.draw(canvas)
-                skinScreen.drawForeground(canvas, skin, WizardSkin.of(cosmetics.equippedWizardId), t, ::skinStatus, cloudPreview, ::cloudState)
+                skinScreen.drawForeground(canvas, skin, WizardSkin.of(cosmetics.equippedWizardId), t, ::skinStatus, cloudPreview, effectPreview, ::itemState)
             }
             GameState.VERSUS_MAP -> {
                 val t = (SystemClock.uptimeMillis() % 3_600_000L) / 1000f
@@ -825,6 +842,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     fun handleBackPress(): Boolean {
+        if (engine.state == GameState.WIZARD_SKIN && skinScreen.isUnlocking) { skinScreen.closeUnlock(); return true }
         if (engine.state == GameState.BATTLE_PASS) {
             if (!passScreen.back()) engine.state = GameState.START
             return true
@@ -926,30 +944,38 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     /** Nuvem mostrada na aba Nuvens (prévia); só vira a equipada ao tocar em EQUIPAR. */
     @Volatile private var cloudPreview = CosmeticCatalog.CLOUD_CLASSIC
 
-    private fun cloudState(item: CosmeticItem): WizardSkinScreen.CloudState = when {
-        !cosmetics.isUnlocked(item) -> WizardSkinScreen.CloudState.LOCKED
-        cosmetics.isEquipped(item) -> WizardSkinScreen.CloudState.EQUIPPED
-        else -> WizardSkinScreen.CloudState.AVAILABLE
+    /** Efeito mostrado na aba Cometas (prévia). */
+    @Volatile private var effectPreview = CosmeticCatalog.auras.first()
+
+    private fun itemState(item: CosmeticItem): WizardSkinScreen.ItemState = when {
+        !cosmetics.isUnlocked(item) -> WizardSkinScreen.ItemState.LOCKED
+        cosmetics.isEquipped(item) -> WizardSkinScreen.ItemState.EQUIPPED
+        else -> WizardSkinScreen.ItemState.AVAILABLE
     }
 
-    private fun handleCloudTouch(x: Float, y: Float, t: Float) {
+    /** Toques nas abas Cometas e Nuvens: card = prévia; botão principal = equipar. */
+    private fun handleItemTouch(x: Float, y: Float, t: Float) {
         val sc = skinScreen
+        val effects = sc.tab == WizardSkinScreen.Tab.EFFECTS
+        val item = if (effects) effectPreview else cloudPreview
         if (sc.doneBounds.contains(x, y)) {
-            when (sc.cloudAction(cloudState(cloudPreview))) {
+            when (sc.itemAction(item, itemState(item))) {
                 WizardSkinScreen.MainAction.DONE -> engine.state = GameState.START
-                WizardSkinScreen.MainAction.EQUIP -> if (cosmetics.equipCloud(cloudPreview)) {
+                WizardSkinScreen.MainAction.EQUIP -> if (cosmetics.toggleEquip(item)) {
                     engine.wizard.mountFx()
                     engine.wizard.celebrate()
                     soundManager.playWizard(WizardSfx.GRANT)
                     sc.onSelected(t)
                 }
-                else -> openBattlePass(0, cloudPreview.passLevel)
+                WizardSkinScreen.MainAction.REMOVE -> if (cosmetics.toggleEquip(item)) soundManager.playWizard(WizardSfx.POP)
+                else -> if (item.isPremium) openMarePack() else openBattlePass(0, item.passLevel)
             }
             return
         }
-        val i = sc.cloudBounds.indexOfFirst { it.contains(x, y) }
-        if (i >= 0 && sc.clouds[i] != cloudPreview) {
-            cloudPreview = sc.clouds[i]
+        val shelf = if (effects) sc.effectShelf else sc.cloudShelf
+        val i = shelf.bounds.indexOfFirst { it.contains(x, y) }
+        if (i >= 0 && shelf.items[i] != item) {
+            if (effects) effectPreview = shelf.items[i] else cloudPreview = shelf.items[i]
             soundManager.playWizard(WizardSfx.POP)
             sc.onSelected(t)
         }
@@ -966,7 +992,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             unlocked = cosmetics.isUnlocked(item),
             premium = item.isPremium,
             previewOnly = cosmetics.isPreviewOnly(item),
-            price = cosmetics.priceLabel(item),
+            offer = cosmetics.offer(item),
             lockNote = note,
             inShop = item.tier == CosmeticTier.PIECES
         )
@@ -975,10 +1001,63 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun openSkinScreen() {
         skinPreviewId = cosmetics.equippedWizardId
         cloudPreview = cosmetics.equippedCloudItem
+        effectPreview = CosmeticCatalog.auras.let { l -> l.firstOrNull { cosmetics.isEquipped(it) } ?: l.first() }
         skinScreen.open()
         skinDemo = null
         engine.state = GameState.WIZARD_SKIN
+        if (unlockToShow) celebrateUnlock()
     }
+
+    // ------------------------------------------------ pacote premium do Mago Maré
+
+    /** Leva à oferta do pacote (a partir da nuvem ou do cometa bloqueados). */
+    private fun openMarePack() {
+        skinPreviewId = CosmeticCatalog.WIZARD_AQUA.id
+        skinScreen.select(WizardSkinScreen.Tab.WIZARDS)
+        soundManager.playWizard(WizardSfx.POP)
+        skinScreen.onSelected(frameTime / 1000f)
+    }
+
+    private fun celebrateUnlock() {
+        unlockToShow = false
+        skinPreviewId = CosmeticCatalog.WIZARD_AQUA.id
+        skinScreen.select(WizardSkinScreen.Tab.WIZARDS)
+        skinScreen.startUnlock(frameTime / 1000f)
+        soundManager.playWizard(WizardSfx.AQUA_FORM)
+        soundManager.playWizard(WizardSfx.GRANT)
+    }
+
+    /** Desfecho vindo do Google Play (thread principal). */
+    private fun onPurchaseEvent(e: PurchaseEvent) {
+        val onScreen = engine.state == GameState.WIZARD_SKIN
+        when (e) {
+            is PurchaseEvent.Purchased -> when {
+                !e.restored -> if (onScreen) celebrateUnlock() else unlockToShow = true
+                onScreen -> sayOnSkins("Pacote do Mago Maré recuperado!")
+            }
+            PurchaseEvent.Cancelled -> sayOnSkins("Compra cancelada. Nada foi cobrado")
+            PurchaseEvent.Pending -> sayOnSkins("Pagamento em análise. O pacote chega ao ser aprovado")
+            is PurchaseEvent.Failed -> sayOnSkins(e.reason)
+        }
+    }
+
+    private fun sayOnSkins(msg: String) = skinScreen.say(msg, frameTime / 1000f)
+
+    private fun restorePack() {
+        sayOnSkins("Consultando sua conta Google Play…")
+        cosmetics.billing.restorePurchases { owned ->
+            sayOnSkins(when {
+                owned == null -> (cosmetics.offer(CosmeticCatalog.WIZARD_AQUA) as? Offer.Unavailable)?.reason ?: "Google Play não respondeu. Tente de novo"
+                cosmetics.isUnlocked(CosmeticCatalog.WIZARD_AQUA) -> "Pacote do Mago Maré recuperado!"
+                else -> "Nenhuma compra encontrada nesta conta"
+            })
+        }
+    }
+
+    /** Ao abrir ou voltar ao jogo: confere preços e compras da conta. */
+    fun onAppResumed() = cosmetics.billing.refresh()
+
+    fun onAppDestroyed() = cosmetics.billing.close()
 
     /**
      * Vitrine de magos (coordenadas de tela): card = prévia (o mago grande troca na hora e
@@ -989,8 +1068,32 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val t = frameTime / 1000f
         val preview = WizardSkin.of(skinPreviewId)
         val tabHit = sc.tabBounds.indexOfFirst { it.contains(x, y) }
+        val forSale = sc.tab == WizardSkinScreen.Tab.WIZARDS && preview.id == CosmeticCatalog.WIZARD_AQUA.id &&
+            !cosmetics.isUnlocked(CosmeticCatalog.WIZARD_AQUA)
+        val packHit = if (forSale) sc.packBounds.indexOfFirst { it.contains(x, y) } else -1
         when {
+            sc.isUnlocking -> if (sc.unlockReady(t)) {
+                if (sc.unlockEquipBounds.contains(x, y)) {
+                    if (cosmetics.equipMarePack()) {
+                        engine.wizard.skinColor = CosmeticCatalog.WIZARD_AQUA.id
+                        engine.wizard.celebrate()
+                        soundManager.playWizard(WizardSfx.GRANT)
+                        cloudPreview = CosmeticCatalog.CLOUD_TIDAL
+                        effectPreview = CosmeticCatalog.AURA_TIDAL
+                    }
+                    sc.closeUnlock()
+                } else if (sc.unlockLaterBounds.contains(x, y)) sc.closeUnlock()
+            }
             sc.closeBounds.contains(x, y) -> engine.state = GameState.START
+            // itens do pacote: mago = magia; nuvem e cometa = prévia na aba de cada um
+            packHit == 0 -> if (preview.buildsWithWater) { startSkinDemo(); sc.onMagic(t) }
+            packHit > 0 -> {
+                if (packHit == 1) cloudPreview = CosmeticCatalog.CLOUD_TIDAL else effectPreview = CosmeticCatalog.AURA_TIDAL
+                sc.select(if (packHit == 1) WizardSkinScreen.Tab.CLOUDS else WizardSkinScreen.Tab.EFFECTS)
+                soundManager.playWizard(WizardSfx.POP)
+                sc.onSelected(t)
+            }
+            forSale && sc.restoreBounds.contains(x, y) -> restorePack()
             tabHit >= 0 -> {
                 val next = WizardSkinScreen.Tab.values()[tabHit]
                 if (next != sc.tab) {
@@ -998,7 +1101,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     soundManager.playWizard(WizardSfx.POP)
                 }
             }
-            sc.tab == WizardSkinScreen.Tab.CLOUDS && !sc.magicBounds.contains(x, y) -> handleCloudTouch(x, y, t)
+            sc.tab != WizardSkinScreen.Tab.WIZARDS && !sc.magicBounds.contains(x, y) -> handleItemTouch(x, y, t)
             sc.doneBounds.contains(x, y) -> {
                 when (sc.mainAction(preview, WizardSkin.of(cosmetics.equippedWizardId), skinStatus(preview))) {
                     WizardSkinScreen.MainAction.DONE -> engine.state = GameState.START
@@ -1010,8 +1113,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                             sc.onSelected(t)
                         }
                     }
-                    // premium bloqueado: nenhuma cobrança existe ainda; só um aviso sonoro
-                    WizardSkinScreen.MainAction.LOCKED -> soundManager.playWizard(WizardSfx.POP)
+                    WizardSkinScreen.MainAction.BUY ->
+                        cosmetics.billing.launchPurchase(context as Activity, CosmeticCatalog.PRODUCT_MARE_PACK)
+                    // sem preço ou pagamento em andamento: explica e tenta falar com a loja de novo
+                    WizardSkinScreen.MainAction.LOCKED -> {
+                        when (val o = cosmetics.offer(CosmeticCatalog.WIZARD_AQUA)) {
+                            is Offer.Unavailable -> { sayOnSkins(o.reason); cosmetics.billing.refresh() }
+                            Offer.Pending -> { sayOnSkins("O Google ainda está confirmando o pagamento"); cosmetics.billing.refresh() }
+                            else -> sayOnSkins("Falando com o Google Play…")
+                        }
+                        soundManager.playWizard(WizardSfx.POP)
+                    }
+                    WizardSkinScreen.MainAction.REMOVE -> {}
                     // mago do Passe / resgatável: leva ao lugar certo do Passe
                     WizardSkinScreen.MainAction.GET -> {
                         val item = CosmeticCatalog.wizard(preview.id)
@@ -1181,8 +1294,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     if (pair.first.contains(x, y)) {
                         val theme = pair.second
                         if (storeManager.isPremium(theme) && !storeManager.isUnlocked(theme)) {
-                            // compras com dinheiro real ainda não existem: nada é cobrado
-                            storeMessage = "Item premium — compras disponíveis em breve"
+                            // tema Aquático: ainda não é vendido (não faz parte do pacote do Maré)
+                            storeMessage = "Tema premium: em breve"
                             storeMessageUntil = SystemClock.uptimeMillis() + 1600L
                             return true
                         }

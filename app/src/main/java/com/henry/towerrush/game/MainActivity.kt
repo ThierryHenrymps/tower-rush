@@ -47,6 +47,16 @@ class MainActivity : Activity() {
         hideSystemUI()
     }
 
+    override fun onResume() {
+        super.onResume()
+        gameView.onAppResumed()
+    }
+
+    override fun onDestroy() {
+        gameView.onAppDestroyed()
+        super.onDestroy()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // após anúncios/diálogos as barras podem voltar: esconde de novo

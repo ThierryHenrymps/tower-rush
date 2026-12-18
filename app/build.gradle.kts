@@ -3,6 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Chave pública de licenciamento do Play Console (gradle.properties). Sem ela o app não vende.
+val playLicenseKey = providers.gradleProperty("towerrush.playLicenseKey").getOrElse("").trim()
+
 android {
     namespace = "com.henry.towerrush"
     compileSdk {
@@ -16,14 +19,17 @@ android {
         versionCode = 2
         versionName = "1.1"
 
+        buildConfigField("String", "PLAY_LICENSE_KEY", "\"$playLicenseKey\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         debug {
-            // Liberação TEMPORÁRIA de skins premium para desenvolvimento/teste (sem cobrança).
-            // Não conta como compra: a posse real só vem do EntitlementStore (Google Play Billing).
-            buildConfigField("boolean", "PREMIUM_PREVIEW_UNLOCK", "true")
+            // Itens premium exigem compra também no debug. Só para conferir o visual nas partidas:
+            // ./gradlew assembleDebug -Ptowerrush.premiumPreview=true (não registra posse).
+            val preview = providers.gradleProperty("towerrush.premiumPreview").getOrElse("false").toBoolean()
+            buildConfigField("boolean", "PREMIUM_PREVIEW_UNLOCK", "$preview")
             buildConfigField("String", "REWARDED_AD_UNIT_ID", "\"ca-app-pub-3940256099942544/5224354917\"")
             buildConfigField("String", "INTERSTITIAL_AD_UNIT_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
             manifestPlaceholders["admob_app_id"] = "ca-app-pub-3940256099942544~3347511713"
@@ -59,6 +65,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation("com.google.android.gms:play-services-ads:23.1.0")
+    implementation("com.android.billingclient:billing:9.2.1")
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
