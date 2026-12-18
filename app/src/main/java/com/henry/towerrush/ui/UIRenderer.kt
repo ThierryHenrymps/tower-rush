@@ -52,6 +52,7 @@ class UIRenderer(private val storeManager: StoreManager) {
     val powerUpCardBounds = mutableListOf<Pair<RectF, PowerUpType>>()
     val storeCardBounds = mutableListOf<Pair<RectF, Theme>>()
     val storeCloseBounds = RectF()
+    val storeWizardsBounds = RectF()
     private val storeRects = Array(16) { RectF() }
 
     // Quanto a tela se estende além da área de conteúdo (para fundos em tela cheia).
@@ -882,7 +883,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     // ------------------------------------------------------------------ loja de cores
 
-    fun drawStore(canvas: Canvas, width: Float, height: Float, message: String?) {
+    fun drawStore(canvas: Canvas, width: Float, height: Float, message: String?, pieces: Int) {
         val u = width / 941f
         fillPaint.shader = null
         fillPaint.color = 0xB0090320.toInt()
@@ -1019,6 +1020,26 @@ class UIRenderer(private val storeManager: StoreManager) {
                 canvas.drawText(theme.price.toString(), r.left + 66f * u, fy + 2f * u, textPaint)
             }
         }
+
+        // atalho para a loja de magos (comprados com Peças do Passe)
+        val rows = (minOf(themes.size, storeRects.size) + 1) / 2
+        val wy = top + rows * (cardH + gap) + 10f * u
+        storeWizardsBounds.set(margin, wy, width - margin, wy + 120f * u)
+        drawGlass(canvas, storeWizardsBounds, 30f * u, 0xD0401A78.toInt(), 0x99FF8FD0.toInt())
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.typeface = boldFace
+        textPaint.color = Color.WHITE
+        textPaint.textSize = 36f * u
+        canvas.drawText("SKINS DE MAGOS", margin + 34f * u, wy + 54f * u, textPaint)
+        textPaint.typeface = mediumFace
+        textPaint.color = 0xFFBFF4FF.toInt()
+        textPaint.textSize = 26f * u
+        canvas.drawText("Compre com peças · você tem $pieces", margin + 34f * u, wy + 92f * u, textPaint)
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.typeface = boldFace
+        textPaint.color = 0xFFFFE27A.toInt()
+        textPaint.textSize = 30f * u
+        canvas.drawText("VER ›", width - margin - 34f * u, wy + 70f * u, textPaint)
 
         // aviso
         if (message != null) {
@@ -1240,6 +1261,7 @@ class UIRenderer(private val storeManager: StoreManager) {
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
         path.close()
+        fillPaint.alpha = 255
         fillPaint.shader = LinearGradient(cx, cy - rr, cx, cy + rr, 0xFFFFE27A.toInt(), 0xFFFF8FD0.toInt(), Shader.TileMode.CLAMP)
         canvas.drawPath(path, fillPaint)
         fillPaint.shader = null

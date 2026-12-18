@@ -605,7 +605,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 ui(canvas) { cw, ch ->
                     uiRenderer.drawStartScreen(
                         canvas, cw, ch, pulseAlpha, prefs.highScore, frameTime, WizardSkin.of(cosmetics.equippedWizardId),
-                        battlePass.level.level, battlePass.claimableLevels.isNotEmpty() || battlePass.claimableMissions > 0
+                        battlePass.level.trackLevel, battlePass.hasAlert
                     )
                 }
             }
@@ -617,7 +617,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 val msg = if (SystemClock.uptimeMillis() < storeMessageUntil) storeMessage else null
-                ui(canvas) { cw, ch -> uiRenderer.drawStore(canvas, cw, ch, msg) }
+                ui(canvas) { cw, ch -> uiRenderer.drawStore(canvas, cw, ch, msg, battlePass.state.pieces) }
             }
             GameState.BOT_RANKING -> {
                 if (storeManager.getCurrentTheme().id == "aquatic") {
@@ -923,7 +923,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val item = CosmeticCatalog.wizard(skin.id) ?: return WizardSkinScreen.Status(true, false, false, null)
         val note = when {
             item.tier == CosmeticTier.PASS -> "★ Passe de Batalha · nível ${item.passLevel} (grátis)"
-            item.piecePrice > 0 -> "Resgate: ${item.piecePrice} peças do Passe ou ${String.format(java.util.Locale("pt", "BR"), "%,d", item.coinPrice)} moedas"
+            item.piecePrice > 0 -> "Loja: ${item.piecePrice} peças (você tem ${battlePass.state.pieces})"
             else -> null
         }
         return WizardSkinScreen.Status(
@@ -931,7 +931,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             premium = item.isPremium,
             previewOnly = cosmetics.isPreviewOnly(item),
             price = cosmetics.priceLabel(item),
-            lockNote = note
+            lockNote = note,
+            inShop = item.tier == CosmeticTier.PIECES
         )
     }
 
@@ -1123,6 +1124,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (engine.state == GameState.STORE) {
                 if (uiRenderer.storeCloseBounds.contains(x, y)) {
                     engine.state = GameState.START
+                    return true
+                }
+                if (uiRenderer.storeWizardsBounds.contains(x, y)) {
+                    openBattlePass(2)
                     return true
                 }
                 for (pair in uiRenderer.storeCardBounds) {
