@@ -994,7 +994,6 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             tabHit >= 0 -> {
                 val next = WizardSkinScreen.Tab.values()[tabHit]
                 if (next != sc.tab) {
-                    if (next == WizardSkinScreen.Tab.CLOUDS) cloudPreview = cosmetics.equippedCloudItem
                     sc.select(next)
                     soundManager.playWizard(WizardSfx.POP)
                 }
