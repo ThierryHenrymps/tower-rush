@@ -184,7 +184,7 @@ class Wizard {
     private var hasLookTarget = false
 
     // ------------------------------------------------------------ tempo / estado
-    private var clock = Random.nextFloat() * 10f
+    internal var clock = Random.nextFloat() * 10f
     private var t = 0f
     private var actionT = 0f
     private var actionDuration = 4f
@@ -274,7 +274,7 @@ class Wizard {
     val knockedOut: Boolean get() = phase == Phase.KNOCKED && koDone
 
     // ------------------------------------------------------------ pose (interpolada)
-    private class Pose {
+    internal class Pose {
         var bodyDy = 0f; var tilt = 0f; var lie = 0f; var sit = 0f
         var lArm = 1.95f; var rArm = 1.15f; var staff = -1.38f
         var headTilt = 0f
@@ -323,21 +323,27 @@ class Wizard {
         }
     }
 
-    private val pose = Pose()
+    internal val pose = Pose()
     private val target = Pose()
 
     // geometria calculada por frame (coordenadas do corpo)
-    private var lHandX = 0f; private var lHandY = 0f
-    private var rHandX = 0f; private var rHandY = 0f
-    private var tipX = 0f; private var tipY = 0f
-    private var staffBotX = 0f; private var staffBotY = 0f
-    private var lArmAng = 0f; private var rArmAng = 0f; private var staffAng = 0f
+    internal var lHandX = 0f; private set
+    internal var lHandY = 0f; private set
+    internal var rHandX = 0f; private set
+    internal var rHandY = 0f; private set
+    internal var tipX = 0f; private set
+    internal var tipY = 0f; private set
+    internal var staffBotX = 0f; private set
+    internal var staffBotY = 0f; private set
+    internal var lArmAng = 0f; private set
+    private var rArmAng = 0f
+    internal var staffAng = 0f; private set
     private var bob = 0f
     private var jump = 0f
-    private var hatSway = 0f
+    internal var hatSway = 0f; private set
     private var hatVel = 0f
     private var cloudSquash = 0f
-    private var capeFlow = 0f
+    internal var capeFlow = 0f; private set
 
     private val bodyMatrix = Matrix()
     private val mapPts = FloatArray(2)
@@ -2166,7 +2172,9 @@ class Wizard {
         if (phase == Phase.KNOCKED) bob = 0f
 
         lArmAng = ps.lArm + sin(clock * 9f) * 0.38f * ps.wave + sin(clock * 1.3f) * 0.04f
-        rArmAng = ps.rArm + sin(clock * 5f + 1f) * 0.22f * ps.fiddle + sin(clock * 1.1f) * 0.03f
+        // arte nova: em repouso o cajado fica erguido ao lado do chapéu, como na referência
+        val rest = if (newArt) (1f - abs(ps.rArm - 1.15f) / 0.5f).coerceIn(0f, 1f) else 0f
+        rArmAng = ps.rArm - 0.95f * rest + sin(clock * 5f + 1f) * 0.22f * ps.fiddle + sin(clock * 1.1f) * 0.03f
         staffAng = ps.staff + sin(clock * 5f) * 0.32f * ps.fiddle + sin(clock * 1.4f) * 0.025f
 
         lHandX = -SHOULDER_X + cos(lArmAng) * ARM_LEN
@@ -2543,7 +2551,12 @@ class Wizard {
 
     // ---------------------------------------------------------------- corpo
 
+    private val art = WizardArt(this)
+    /** Magos já redesenhados no estilo novo (ver [WizardArt]). */
+    private val newArt: Boolean get() = skin == WizardSkin.LUNAR
+
     private fun drawBody(canvas: Canvas) {
+        if (newArt) { art.drawBody(canvas); return }
         val ps = pose
         drawCapeBack(canvas)
 
@@ -2728,6 +2741,7 @@ class Wizard {
     }
 
     private fun drawDanglingFeet(canvas: Canvas, a: Float) {
+        if (newArt) { art.drawDanglingFeet(canvas, a); return }
         val kick = pose.kick
         for (side in intArrayOf(-1, 1)) {
             val swing = sin(clock * 3.4f + side * 1.6f) * 7f * kick
@@ -3247,7 +3261,7 @@ class Wizard {
         canvas.drawPath(path2, stroke)
     }
 
-    private fun drawPalmMagic(canvas: Canvas, a: Float) {
+    internal fun drawPalmMagic(canvas: Canvas, a: Float) {
         val s = skin
         val cx = lHandX
         val cy = lHandY - 34f + sin(clock * 3f) * 5f
@@ -3595,7 +3609,7 @@ class Wizard {
         }
     }
 
-    private fun drawSweat(canvas: Canvas, a: Float) {
+    internal fun drawSweat(canvas: Canvas, a: Float) {
         val slide = (clock * 0.8f) % 1f
         val cx = 66f
         val cy = -246f + slide * 30f
@@ -4930,7 +4944,7 @@ class Wizard {
     private val glowShaders = HashMap<Int, Shader>()
 
     /** Brilho suave (degradê radial). */
-    private fun softGlow(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
+    internal fun softGlow(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
         if (r <= 0.5f || alpha <= 0) return
         val rgb = color and 0x00FFFFFF
         val sh = glowShaders.getOrPut(rgb) {
