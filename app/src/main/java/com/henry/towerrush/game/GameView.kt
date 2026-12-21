@@ -522,8 +522,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 wz.clearLookTarget()
             }
             GameState.START -> {
-                val s = ws * 1.25f
-                wz.setHome(w / 2f, h * 0.585f, s, 40f * s, 40f * s)
+                val s = ws * 1.4f * ((h / w) / 2.15f).coerceIn(0.72f, 1f)
+                wz.setHome(w / 2f, h * 0.6f, s, 30f * s, 30f * s)
                 wz.clearLookTarget()
             }
             GameState.STORE, GameState.BOT_RANKING, GameState.SETTINGS -> {
@@ -625,7 +625,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.START -> {
                 // mago no centro, em cima da ilha grande (arte de referência da home)
                 backgroundRenderer.drawHeroIsland(canvas, w / 2f, wizard.homeY + 46f * wizard.homeScale, w * 0.62f, frameTime)
+                val swY = wizard.homeY - 70f * wizard.homeScale
+                backgroundRenderer.drawSwirl(canvas, wizard.homeX, swY, 175f * wizard.homeScale, frameTime, false)
                 wizard.draw(canvas)
+                backgroundRenderer.drawSwirl(canvas, wizard.homeX, swY, 175f * wizard.homeScale, frameTime, true)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 ui(canvas) { cw, ch ->
                     uiRenderer.drawStartScreen(

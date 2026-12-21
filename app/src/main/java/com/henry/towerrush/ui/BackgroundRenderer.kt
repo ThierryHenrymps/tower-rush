@@ -29,7 +29,8 @@ class BackgroundRenderer {
     private class Item(
         val cloud: Boolean, val sprite: Int,
         val xf: Float, val yf: Float, val size: Float,
-        val depth: Float, val speed: Float, val phase: Float, val alpha: Int
+        val depth: Float, val speed: Float, val phase: Float, val alpha: Int,
+        val castle: Boolean = false
     )
 
     private var w = 0f
@@ -58,6 +59,8 @@ class BackgroundRenderer {
     private var cloudSprites: Array<Bitmap> = emptyArray()
     private val items = ArrayList<Item>()
     private var heroIsland: Bitmap? = null
+    private var castleSprite: Bitmap? = null
+    private var foliage: Bitmap? = null
     private var skyline: Bitmap? = null
     private val frontItems = ArrayList<Item>()
 
@@ -170,6 +173,71 @@ class BackgroundRenderer {
         if (gameBlend > 0.99f) return
         val scale = 1f - gameBlend
         for (item in frontItems) drawItem(canvas, item, time, cameraOffset, scale)
+        foliage?.let {
+            bitmapPaint.alpha = (255 * scale).toInt()
+            canvas.drawBitmap(it, 0f, h - it.height + cameraOffset * 0.3f, bitmapPaint)
+            bitmapPaint.alpha = 255
+        }
+    }
+
+    private val swirlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val swirlOval = RectF()
+
+    /** Redemoinho de magia roxa em volta do mago: metade de trás ([front]=false) e da frente. */
+    fun drawSwirl(canvas: Canvas, cx: Float, cy: Float, rx: Float, time: Long, front: Boolean) {
+        val spin = (time % 4000L) / 4000f * 360f
+        for (ring in 0 until 2) {
+            val ry = rx * (0.26f + 0.06f * ring)
+            swirlOval.set(cx - rx * (1f - 0.12f * ring), cy - ry, cx + rx * (1f - 0.12f * ring), cy + ry)
+            val start = (spin + ring * 150f) % 360f
+            // na elipse, 0..180 é a metade de baixo (frente)
+            for ((wd, col) in arrayOf(rx * 0.07f to 0x40B061FF, rx * 0.035f to 0xAAC58BFF.toInt(), rx * 0.012f to 0xFFF6E8FF.toInt())) {
+                swirlPaint.strokeWidth = wd
+                swirlPaint.color = col
+                for (seg in 0 until 2) {
+                    val a0 = start + seg * 180f
+                    val a = ((a0 % 360f) + 360f) % 360f
+                    val isFront = a < 180f
+                    if (isFront == front) canvas.drawArc(swirlOval, a, 100f.coerceAtMost(if (front) 180f - a else 360f - a), false, swirlPaint)
+                }
+            }
+        }
+    }
+
+    /** Folhagem escura nos cantos de baixo. */
+    private fun buildFoliage(sw: Int, sh: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val w = sw.toFloat(); val h = sh.toFloat()
+        val k = w / 941f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val ink = inkPaint(k, 4f, 0xFF0E0624.toInt())
+        val rnd = Random(77)
+        for (side in 0..1) {
+            for (i in 0 until 7) {
+                val bx = if (side == 0) -20f * k + rnd.nextFloat() * 120f * k else w + 20f * k - rnd.nextFloat() * 120f * k
+                val by = h - rnd.nextFloat() * 40f * k
+                val len = (130f + rnd.nextFloat() * 120f) * k
+                val ang = Math.toRadians((if (side == 0) -95.0 + rnd.nextDouble() * 60.0 else -85.0 - rnd.nextDouble() * 60.0)).toFloat()
+                val tx = bx + kotlin.math.cos(ang) * len
+                val ty = by + sin(ang) * len
+                val nx = -sin(ang) * len * 0.22f
+                val ny = kotlin.math.cos(ang) * len * 0.22f
+                val leaf = Path().apply {
+                    moveTo(bx, by)
+                    quadTo((bx + tx) / 2f + nx, (by + ty) / 2f + ny, tx, ty)
+                    quadTo((bx + tx) / 2f - nx, (by + ty) / 2f - ny, bx, by)
+                    close()
+                }
+                p.color = if (i % 2 == 0) 0xFF2A1452.toInt() else 0xFF3A1E6A.toInt()
+                c.drawPath(leaf, p)
+                c.drawPath(leaf, ink)
+            }
+        }
+        return bmp
     }
 
     /** Ilha grande da tela inicial, onde o mago fica (topo da grama em [topY]). */
@@ -219,28 +287,13 @@ class BackgroundRenderer {
         canvas.drawCircle(hx, hy, rad, cometPaint)
     }
 
-    /** Lua cheia e castelo na direita, desenhados uma vez. */
-    private fun buildSkyline(sw: Int, sh: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+    /** Castelo gótico (fica em cima da ilha da direita). Base no fundo do bitmap. */
+    private fun buildCastle(sw: Int): Bitmap {
+        val k = sw / 300f
+        val bmp = Bitmap.createBitmap(sw, (500f * k).toInt().coerceAtLeast(16), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val k = sw / 941f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        // lua
-        c.translate(0f, 70f * k)
-        val mx = 760f * k; val my = 290f * k; val mr = 120f * k
-        p.shader = RadialGradient(mx, my, mr * 2.2f, intArrayOf(0x55D9B5FF, 0x22B07BFF, 0x00B07BFF), floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP)
-        c.drawCircle(mx, my, mr * 2.2f, p)
-        p.shader = LinearGradient(mx - mr, my - mr, mx + mr, my + mr, 0xFFEADCFF.toInt(), 0xFFB89AEB.toInt(), Shader.TileMode.CLAMP)
-        c.drawCircle(mx, my, mr, p)
-        p.shader = null
-        p.color = 0x449A72D8
-        val rnd = Random(7)
-        for (i in 0 until 7) {
-            val a = rnd.nextFloat() * 6.28f
-            val d = rnd.nextFloat() * mr * 0.7f
-            c.drawCircle(mx + kotlin.math.cos(a) * d, my + sin(a) * d, mr * (0.08f + rnd.nextFloat() * 0.12f), p)
-        }
+        c.translate(-650f * k, -130f * k)
         // castelo
         val base = 620f * k
         val dark = 0xFF2E1660.toInt()
@@ -262,6 +315,8 @@ class BackgroundRenderer {
         tower(872f * k, 370f * k, 52f * k, 86f * k)
         tower(680f * k, 450f * k, 38f * k, 62f * k)
         tower(920f * k, 440f * k, 40f * k, 64f * k)
+        tower(760f * k, 330f * k, 30f * k, 70f * k)
+        tower(842f * k, 340f * k, 28f * k, 66f * k)
         castle.op(Path().apply { addRect(660f * k, 470f * k, 941f * k, base, Path.Direction.CW) }, Path.Op.UNION)
         p.color = Color.BLACK
         p.shader = LinearGradient(0f, 180f * k, 0f, base, mid, dark, Shader.TileMode.CLAMP)
@@ -285,6 +340,31 @@ class BackgroundRenderer {
         // portão
         p.color = 0xFFFFB347.toInt()
         c.drawRoundRect(785f * k, 560f * k, 815f * k, base, 15f * k, 15f * k, p)
+        return bmp
+    }
+
+    /** Lua cheia na direita, desenhada uma vez. */
+    private fun buildSkyline(sw: Int, sh: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val k = sw / 941f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        // lua
+        c.translate(0f, 70f * k)
+        val mx = 720f * k; val my = 250f * k; val mr = 135f * k
+        p.shader = RadialGradient(mx, my, mr * 2.2f, intArrayOf(0x55D9B5FF, 0x22B07BFF, 0x00B07BFF), floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP)
+        c.drawCircle(mx, my, mr * 2.2f, p)
+        p.shader = LinearGradient(mx - mr, my - mr, mx + mr, my + mr, 0xFFEADCFF.toInt(), 0xFFB89AEB.toInt(), Shader.TileMode.CLAMP)
+        c.drawCircle(mx, my, mr, p)
+        p.shader = null
+        p.color = 0x449A72D8
+        val rnd = Random(7)
+        for (i in 0 until 7) {
+            val a = rnd.nextFloat() * 6.28f
+            val d = rnd.nextFloat() * mr * 0.7f
+            c.drawCircle(mx + kotlin.math.cos(a) * d, my + sin(a) * d, mr * (0.08f + rnd.nextFloat() * 0.12f), p)
+        }
         return bmp
     }
 
@@ -347,10 +427,21 @@ class BackgroundRenderer {
 
         bitmapPaint.alpha = (it.alpha * alphaScale).toInt().coerceIn(0, 255)
         bitmapPaint.colorFilter = when {
-            it.cloud -> null
+            it.cloud || it.castle -> null
             it.depth < 0.2f -> hazeFar
             it.depth < 0.4f -> hazeMid
             else -> null
+        }
+        if (it.castle) castleSprite?.let { cs ->
+            // castelo pousado na grama da ilha
+            val gy = y + bmp.height * 0.40f * scale
+            val cw = sw * 0.78f
+            val ck = cw / cs.width
+            canvas.save()
+            canvas.translate(x + sw * 0.5f - cw * 0.5f, gy - cs.height * ck)
+            canvas.scale(ck, ck)
+            canvas.drawBitmap(cs, 0f, 0f, bitmapPaint)
+            canvas.restore()
         }
         canvas.save()
         canvas.translate(x, y)
@@ -415,6 +506,10 @@ class BackgroundRenderer {
         islandSprites = Array(5) { buildIslandSprite(iw, ih, it) }
         heroIsland?.recycle()
         heroIsland = buildIslandSprite((w * 0.62f).toInt().coerceAtLeast(64), (w * 0.74f).toInt().coerceAtLeast(64), 2)
+        castleSprite?.recycle()
+        castleSprite = buildCastle((w * 0.30f).toInt().coerceAtLeast(32))
+        foliage?.recycle()
+        foliage = buildFoliage(w.toInt().coerceAtLeast(32), (w * 0.42f).toInt().coerceAtLeast(16))
         skyline?.recycle()
         skyline = buildSkyline(w.toInt().coerceAtLeast(64), (w * 0.7f).toInt().coerceAtLeast(64))
         cloudSprites = Array(3) { buildCloudSprite(cw, ch, it) }
@@ -427,14 +522,18 @@ class BackgroundRenderer {
         items.add(Item(false, 1, 0.74f, 0.41f, 0.08f, 0.12f, 0f, 1.7f, 210))
         items.add(Item(true, 1, 0.86f, 0.36f, 0.42f, 0.14f, 0.006f, 0f, 110))
         // meio: ilhas grandes nas laterais, longe do logo e da torre
-        items.add(Item(false, 1, 0.07f, 0.29f, 0.36f, 0.30f, 0f, 2.4f, 255))
-        items.add(Item(false, 2, 0.90f, 0.33f, 0.30f, 0.33f, 0f, 3.1f, 255))
+        items.add(Item(false, 1, 0.08f, 0.31f, 0.40f, 0.30f, 0f, 2.4f, 255))
+        items.add(Item(false, 2, 0.86f, 0.30f, 0.40f, 0.33f, 0f, 3.1f, 255, castle = true))
+        items.add(Item(false, 2, 0.30f, 0.43f, 0.16f, 0.2f, 0f, 1.1f, 235))
         items.add(Item(true, 2, 0.14f, 0.55f, 0.46f, 0.36f, 0.007f, 0f, 150))
         // frente: ilhas menores mais baixas
         items.add(Item(false, 0, 0.07f, 0.58f, 0.30f, 0.46f, 0f, 4.2f, 255))
         items.add(Item(false, 4, 0.92f, 0.55f, 0.30f, 0.52f, 0f, 5.0f, 255))
         items.add(Item(true, 0, 0.90f, 0.66f, 0.48f, 0.47f, 0.009f, 0f, 165))
         items.add(Item(true, 1, 0.08f, 0.82f, 0.55f, 0.56f, 0.007f, 0f, 185))
+        items.add(Item(true, 2, 0.02f, 0.44f, 0.62f, 0.40f, 0.004f, 0f, 235))
+        items.add(Item(true, 0, 0.70f, 0.47f, 0.62f, 0.42f, 0.003f, 0f, 235))
+        items.add(Item(true, 1, 0.80f, 0.70f, 0.70f, 0.50f, 0.004f, 0f, 240))
         items.sortBy { it.depth }
 
         frontItems.clear()
@@ -689,7 +788,7 @@ class BackgroundRenderer {
         val h = sh.toFloat()
         val k = w / 500f
         val cloud = Path()
-        val n = 5 + variant
+        val n = 7 + variant
         for (i in 0 until n) {
             val t = i / (n - 1f)
             val cx = w * (0.14f + 0.72f * t)
@@ -699,17 +798,23 @@ class BackgroundRenderer {
         }
         cloud.op(Path().apply { addRoundRect(RectF(w * 0.06f, h * 0.5f, w * 0.94f, h * 0.84f), h * 0.17f, h * 0.17f, Path.Direction.CW) }, Path.Op.UNION)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = LinearGradient(0f, h * 0.1f, 0f, h * 0.84f, 0xFFFFFFFF.toInt(), 0xFFD9C6FA.toInt(), Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f, h * 0.1f, 0f, h * 0.84f, 0xFFF1E2FF.toInt(), 0xFFC9A3F5.toInt(), Shader.TileMode.CLAMP)
         c.drawPath(cloud, p)
         p.shader = null
         c.save()
         c.clipPath(cloud)
-        p.color = 0x55A98BE6
-        c.drawOval(RectF(w * 0.02f, h * 0.66f, w * 0.98f, h * 1.02f), p)
+        // sombra recortada: a própria nuvem deslocada, em lilás escuro
+        val shadow = Path(cloud).apply { offset(-w * 0.03f, -h * 0.12f) }
+        val sh = Path(cloud).apply { op(shadow, Path.Op.DIFFERENCE) }
+        p.color = 0xFF9E74E0.toInt()
+        c.drawPath(sh, p)
+        p.color = 0x55E77CEB
+        c.drawOval(RectF(w * 0.0f, h * 0.72f, w * 1f, h * 1.1f), p)
         c.restore()
-        c.drawPath(cloud, inkPaint(k, 3.4f, 0xFF7B5BC8.toInt()))
+        c.drawPath(cloud, inkPaint(k, 3.8f, 0xFF4E2C96.toInt()))
         p.color = 0xCCFFFFFF.toInt()
-        c.drawOval(RectF(w * 0.3f, h * 0.24f, w * 0.42f, h * 0.31f), p)
+        c.drawOval(RectF(w * 0.28f, h * 0.24f, w * 0.40f, h * 0.31f), p)
+        c.drawOval(RectF(w * 0.58f, h * 0.30f, w * 0.65f, h * 0.35f), p)
         return bmp
     }
 
