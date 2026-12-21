@@ -2552,8 +2552,8 @@ class Wizard {
     // ---------------------------------------------------------------- corpo
 
     private val art = WizardArt(this)
-    /** Magos já redesenhados no estilo novo (ver [WizardArt]). */
-    private val newArt: Boolean get() = skin == WizardSkin.LUNAR
+    /** Todos os magos usam a arte nova em estilo rabisco (ver [WizardArt]). */
+    private val newArt: Boolean get() = true
 
     private fun drawBody(canvas: Canvas) {
         if (newArt) { art.drawBody(canvas); return }
