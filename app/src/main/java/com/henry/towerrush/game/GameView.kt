@@ -1,5 +1,7 @@
 package com.henry.towerrush.game
 
+import com.henry.towerrush.entities.WizardSprites
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
@@ -149,6 +151,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var showcaseTopBaseX = 0f
 
     init {
+        WizardSprites.init(context)
         holder.addCallback(this)
         isFocusable = true
         soundManager.sfxVolume = prefs.sfxVolume
@@ -214,7 +217,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     // som e efeitos ficam por conta da sequência de água
                 } else if (b.isPlayer) {
                     soundManager.playBlockPlace()
+                    versus.playerWizard.flourish()
                 } else {
+                    versus.botWizard.flourish()
                     // o bloco do rival soa mais baixo e um pouco mais grave
                     soundManager.playBlockPlace(0.28f, 0.9f)
                 }
@@ -599,6 +604,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             effects.spawnWaterSplash(placed)
         } else {
             soundManager.playBlockPlace()
+            engine.wizard.flourish()
             if (engine.lastWasPerfect) {
                 effects.spawnPerfect(placed)
                 engine.wizard.celebrate()

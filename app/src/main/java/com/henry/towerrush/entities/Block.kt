@@ -104,6 +104,19 @@ class Block(
     private val leftPath = Path()
     private val rightPath = Path()
     private val shadowPath = Path()
+    // estilo cartoon: silhueta com contorno, chanfro no topo, faixas de sombra e brilho
+    private val outlinePath = Path()
+    private val bevelPath = Path()
+    private val leftBand = Path()
+    private val rightBand = Path()
+    private val glossPath = Path()
+    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+    private val flat = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var bevelColor = 0
+    private var bandLeft = 0
+    private var bandRight = 0
     private val waterSkin = WaterBlockSkin(slope = IsoProjection.uy / IsoProjection.ux)
 
     private val topPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -160,9 +173,46 @@ class Block(
         rightPath.moveTo(dxp, dyp); rightPath.lineTo(lx + dxp, -ly + dyp)
         rightPath.lineTo(lx + dxp, -ly + dyp + h); rightPath.lineTo(dxp, dyp + h); rightPath.close()
 
+        outlinePath.reset()
+        outlinePath.moveTo(0f, 0f); outlinePath.lineTo(lx, -ly); outlinePath.lineTo(lx + dxp, -ly + dyp)
+        outlinePath.lineTo(lx + dxp, -ly + dyp + h); outlinePath.lineTo(dxp, dyp + h); outlinePath.lineTo(0f, h)
+        outlinePath.close()
+
+        // chanfro: o topo recuado para dentro (moldura clara em volta)
+        val m = (h * 0.14f).coerceAtMost(minOf(width, depth) * 0.22f)
+        bevelPath.reset()
+        // vértices do topo: A(0,0) B(lx,-ly) C(lx+dxp,-ly+dyp) D(dxp,dyp); recua cada um para o centro
+        val cx = (lx + dxp) * 0.5f; val cy = (-ly + dyp) * 0.5f
+        fun ins(vx: Float, vy: Float, k: Float) = floatArrayOf(vx + (cx - vx) * k, vy + (cy - vy) * k)
+        val kx = (m / maxOf(1f, minOf(width, depth) * 0.5f)).coerceIn(0.08f, 0.35f)
+        val a = ins(0f, 0f, kx); val b = ins(lx, -ly, kx); val c = ins(lx + dxp, -ly + dyp, kx); val d = ins(dxp, dyp, kx)
+        bevelPath.moveTo(a[0], a[1]); bevelPath.lineTo(b[0], b[1]); bevelPath.lineTo(c[0], c[1]); bevelPath.lineTo(d[0], d[1]); bevelPath.close()
+
+        // faixa de sombra na base das faces laterais (corte duro, estilo cel)
+        val bh = h * 0.26f
+        leftBand.reset()
+        leftBand.moveTo(0f, h - bh); leftBand.lineTo(dxp, dyp + h - bh); leftBand.lineTo(dxp, dyp + h); leftBand.lineTo(0f, h); leftBand.close()
+        rightBand.reset()
+        rightBand.moveTo(dxp, dyp + h - bh); rightBand.lineTo(lx + dxp, -ly + dyp + h - bh)
+        rightBand.lineTo(lx + dxp, -ly + dyp + h); rightBand.lineTo(dxp, dyp + h); rightBand.close()
+
+        // brilho vertical na face esquerda, perto da quina da frente
+        val g0 = 0.10f; val g1 = 0.16f
+        glossPath.reset()
+        glossPath.moveTo(dxp * g0, dyp * g0 + h * 0.14f); glossPath.lineTo(dxp * g1, dyp * g1 + h * 0.14f)
+        glossPath.lineTo(dxp * g1, dyp * g1 + h * 0.52f); glossPath.lineTo(dxp * g0, dyp * g0 + h * 0.52f); glossPath.close()
+        val r = (h * 0.035f).coerceAtLeast(1.5f)
+        glossPath.addCircle(dxp * (g0 + g1) * 0.5f, dyp * (g0 + g1) * 0.5f + h * 0.62f, r, Path.Direction.CW)
+
+        bevelColor = ColorUtils.lighten(color, 0.42f)
+        bandLeft = ColorUtils.darken(color, 0.12f)
+        bandRight = ColorUtils.darken(color, 0.36f)
+        inkPaint.color = ColorUtils.darken(color, 0.62f)
+        inkPaint.strokeWidth = (h * 0.045f).coerceIn(2f, 6f)
+
         topPaint.shader = LinearGradient(
             0f, 0f, lx + dxp, -ly + dyp,
-            ColorUtils.lighten(color, 0.30f), ColorUtils.lighten(color, 0.16f), Shader.TileMode.CLAMP
+            ColorUtils.lighten(color, 0.24f), ColorUtils.lighten(color, 0.08f), Shader.TileMode.CLAMP
         )
         leftPaint.shader = LinearGradient(
             0f, 0f, 0f, dyp + h,
@@ -363,7 +413,7 @@ class Block(
         val px = ax
         val py = ay
         if (layered) {
-            canvas.saveLayerAlpha(px - 4f, minY - 4f, maxX + 4f, maxY + 4f, alpha)
+            canvas.saveLayerAlpha(px - 8f, minY - 8f, maxX + 8f, maxY + 8f, alpha)
         }
         canvas.save()
         val sq = squash()
@@ -373,17 +423,35 @@ class Block(
             drawAquaticSkin(canvas)
         } else {
             canvas.translate(px, py)
-            canvas.drawPath(leftPath, leftPaint)
-            canvas.drawPath(rightPath, rightPaint)
-            canvas.drawPath(topPath, topPaint)
-
-            // arestas iluminadas (luz vem de cima à esquerda)
-            canvas.drawLine(0f, 0f, lx, -ly, rimPaint)
-            canvas.drawLine(0f, 0f, dxp, dyp, rimPaint)
-            canvas.drawLine(dxp, dyp, dxp, dyp + height, cornerPaint)
+            drawCartoon(canvas)
         }
         canvas.restore()
         if (layered) canvas.restore()
+    }
+
+    /** Bloco no estilo cartoon da arte nova (mesma geometria de sempre). */
+    private fun drawCartoon(canvas: Canvas) {
+        canvas.drawPath(leftPath, leftPaint)
+        canvas.drawPath(rightPath, rightPaint)
+        flat.shader = null
+        flat.color = bandLeft; canvas.drawPath(leftBand, flat)
+        flat.color = bandRight; canvas.drawPath(rightBand, flat)
+        // topo: moldura clara (chanfro) e miolo em degradê
+        flat.color = bevelColor; canvas.drawPath(topPath, flat)
+        canvas.drawPath(bevelPath, topPaint)
+        // brilho na face esquerda
+        flat.color = 0x80FFFFFF.toInt(); canvas.drawPath(glossPath, flat)
+        // luz nas arestas de cima
+        canvas.drawLine(0f, 0f, lx, -ly, rimPaint)
+        canvas.drawLine(0f, 0f, dxp, dyp, rimPaint)
+        // tinta: arestas internas finas, silhueta grossa
+        val w = inkPaint.strokeWidth
+        inkPaint.strokeWidth = w * 0.55f
+        canvas.drawLine(dxp, dyp, dxp, dyp + height, inkPaint)
+        canvas.drawLine(dxp, dyp, lx + dxp, -ly + dyp, inkPaint)
+        canvas.drawLine(0f, 0f, dxp, dyp, inkPaint)
+        inkPaint.strokeWidth = w
+        canvas.drawPath(outlinePath, inkPaint)
     }
 
     /**

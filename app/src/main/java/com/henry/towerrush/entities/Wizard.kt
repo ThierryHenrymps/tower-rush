@@ -127,6 +127,9 @@ class Wizard {
     /** Vocalizações do personagem (gritinhos, risadas...). */
     var voiceListener: ((Wizard, Voice) -> Unit)? = null
 
+    /** Só o personagem, sem nuvem (exportar arte com fundo transparente). */
+    internal var assetMode = false
+
     /** Intensidade extra da aura (tela de seleção de skins). */
     var auraBoost = 0f
     /**
@@ -487,6 +490,20 @@ class Wizard {
         }
     }
 
+    /** Floreio rápido do cajado ao colocar um bloco (só visual). */
+    fun flourish() { flourishT = 0f }
+    private var flourishT = -1f
+
+    /** Quanto o mago está conjurando agora (0..1): floreio, feitiço, construção com água, finalização. */
+    internal val castAmount: Float
+        get() {
+            var c = 0f
+            if (flourishT >= 0f) c = sin((flourishT / FLOURISH_TIME).coerceIn(0f, 1f) * PI.toFloat())
+            if (phase == Phase.CASTING || phase == Phase.FINALE || conjureT >= 0f) c = maxOf(c, 1f)
+            c = maxOf(c, ((pose.glow - 0.5f) / 1.1f).coerceIn(0f, 1f))
+            return c
+        }
+
     fun celebrate() = react(Action.CELEBRATE, 1.5f, Voice.APPROVE) { burst(x, y - 330f * scale, 14, 6f * scale); victoryFx() }
     fun expressSurprise() = react(Action.SURPRISED, 1.2f, Voice.SURPRISE) {}
     fun expressSad() = react(Action.SAD, 3.2f, Voice.LOSE) {}
@@ -797,6 +814,7 @@ class Wizard {
     fun update() {
         val dt = 1f / 60f
         clock += dt
+        if (flourishT >= 0f) { flourishT += dt; if (flourishT > FLOURISH_TIME) flourishT = -1f }
         if (phase == Phase.HIDDEN) {
             updateParticles()
             return
@@ -1144,7 +1162,8 @@ class Wizard {
         // expressão de repouso de cada personalidade
         when (skin.look) {
             WizardLook.RAINBOW -> { o.smile = 0.9f; o.eyeWide = 1.05f; o.lid = 0.1f }
-            WizardLook.RED -> { o.anger = 0.12f; o.smile = 0.75f; o.eyeWide = 1.04f }
+            // Brasa: bravo e determinado, punho fechado para o lado (arte de referência)
+            WizardLook.RED -> { o.anger = 0.12f; o.smile = 0.5f; o.eyeWide = 1.04f; o.lArm = 2.55f }
             WizardLook.BLUE -> { o.lid = 0.32f; o.smile = 0.55f }
             WizardLook.PURPLE -> { o.smirk = 0.8f; o.smile = 0.7f; o.lid = 0.26f }
             WizardLook.AQUA -> { o.lid = 0.18f; o.smile = 0.65f }
@@ -2100,6 +2119,7 @@ class Wizard {
      * a nuvem antiga treme e se desfaz no lugar onde estava, e a nova nasce pequena sob os pés.
      */
     private fun drawCloudLayer(canvas: Canvas, front: Boolean) {
+        if (assetMode) return
         val ps = pose
         if (phase == Phase.KNOCKED) {
             // a nuvem do derrotado treme com o golpe e se desfaz onde estava (ele cai sem ela)
@@ -2110,7 +2130,7 @@ class Wizard {
             canvas.save()
             canvas.translate((oldCloudX - x) / scale + shake, (oldCloudY - y) / scale + 30f * (1f - fade))
             canvas.scale(grow, grow * (0.65f + 0.35f * fade))
-            canvas.saveLayerAlpha(-230f, -120f, 230f, 200f, (255 * fade).toInt())
+            canvas.saveLayerAlpha(-260f, -140f, 260f, 260f, (255 * fade).toInt())
             if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
             canvas.restore()
             canvas.restore()
@@ -2136,7 +2156,7 @@ class Wizard {
             canvas.save()
             canvas.translate((oldCloudX - x) / scale + shake, (oldCloudY - y) / scale + 22f * (1f - fade))
             canvas.scale(grow, grow * (0.7f + 0.3f * fade))
-            canvas.saveLayerAlpha(-230f, -120f, 230f, 200f, (255 * fade).toInt())
+            canvas.saveLayerAlpha(-260f, -140f, 260f, 260f, (255 * fade).toInt())
             if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
             canvas.restore()
             canvas.restore()
@@ -2147,7 +2167,7 @@ class Wizard {
             canvas.save()
             canvas.translate(0f, 10f * (1f - form))
             canvas.scale(sc, sc)
-            canvas.saveLayerAlpha(-230f, -120f, 230f, 200f, (255 * smoothstep(0f, 0.35f, form)).toInt())
+            canvas.saveLayerAlpha(-260f, -140f, 260f, 260f, (255 * smoothstep(0f, 0.35f, form)).toInt())
             if (front) drawCloudFront(canvas) else drawCloudBack(canvas)
             canvas.restore()
             canvas.restore()
@@ -2190,6 +2210,11 @@ class Wizard {
         tipY = rHandY + sy * staffLen()
         staffBotX = rHandX - sx * staffBack()
         staffBotY = rHandY - sy * staffBack()
+        // magos desenhados pela ilustração: poderes saem do cajado e da mão livre da imagem
+        WizardSprites.spec(skin.id)?.let { sp ->
+            if (WizardSprites.tip(skin.id, clock, pose, castAmount, mapPts)) { tipX = mapPts[0]; tipY = mapPts[1] }
+            lHandX = WizardSprites.bodyX(sp, sp.fistX); lHandY = WizardSprites.bodyY(sp, sp.fistY) + 26f
+        }
 
         bodyMatrix.reset()
         bodyMatrix.setTranslate(x, y)
@@ -2365,7 +2390,7 @@ class Wizard {
 
         drawSummonRing(canvas)
         drawRainbowArc(canvas)
-        drawAura(canvas, behind = true)
+        drawAuraFit(canvas, behind = true)
         drawCloudLayer(canvas, front = false)
 
         if (ps.anger > 0.05f) {
@@ -2389,7 +2414,7 @@ class Wizard {
 
         if (ps.zzz > 0.05f) drawZzz(canvas, ps.zzz)
         drawOrbitSparkles(canvas)
-        drawAura(canvas, behind = false)
+        drawAuraFit(canvas, behind = false)
         drawMountRing(canvas)
         canvas.restore()
     }
@@ -2440,7 +2465,24 @@ class Wizard {
 
     // ---------------------------------------------------------------- nuvem
 
+    /** Com os magos ilustrados a nuvem fica maior, no tamanho do desenho. */
+    private val cloudK: Float get() = if (WizardSprites.spec(skin.id) != null) 1.3f else 1f
+    /** ...e um pouco mais baixa, para os pés da ilustração pisarem nela sem sumir. */
+    private val cloudDy: Float get() = if (WizardSprites.spec(skin.id) != null) 34f else 0f
+
     private fun drawCloudBack(canvas: Canvas) {
+        canvas.save(); canvas.translate(0f, cloudDy); canvas.scale(cloudK, cloudK, 0f, 10f)
+        drawCloudBackShape(canvas)
+        canvas.restore()
+    }
+
+    private fun drawCloudFront(canvas: Canvas) {
+        canvas.save(); canvas.translate(0f, cloudDy); canvas.scale(cloudK, cloudK, 0f, 10f)
+        drawCloudFrontShape(canvas)
+        canvas.restore()
+    }
+
+    private fun drawCloudBackShape(canvas: Canvas) {
         if (shownCloud == CloudStyle.AURORA) { drawAuroraBack(canvas); return }
         if (shownCloud == CloudStyle.TIDAL) { drawTidalBack(canvas); return }
         val pulse = 0.75f + 0.25f * sin(clock * 2.4f)
@@ -2475,7 +2517,7 @@ class Wizard {
         }
     }
 
-    private fun drawCloudFront(canvas: Canvas) {
+    private fun drawCloudFrontShape(canvas: Canvas) {
         if (shownCloud == CloudStyle.TIDAL) { drawTidalFront(canvas); return }
         if (shownCloud == CloudStyle.AURORA) {
             drawAuroraFront(canvas)
@@ -2503,9 +2545,9 @@ class Wizard {
         // brilhos de luz nos gomos
         stroke.color = Color.WHITE
         stroke.strokeWidth = 5f
-        rect.set(-86f, 6f, -50f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
-        rect.set(-40f, 10f, -2f, 46f); canvas.drawArc(rect, 205f, 70f, false, stroke)
-        rect.set(12f, 10f, 50f, 46f); canvas.drawArc(rect, 210f, 60f, false, stroke)
+        rect.set(-96f, -12f, -44f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
+        rect.set(-56f, -30f, 8f, 34f); canvas.drawArc(rect, 205f, 70f, false, stroke)
+        rect.set(-2f, -26f, 58f, 34f); canvas.drawArc(rect, 215f, 55f, false, stroke)
 
         for (i in 0 until 3) {
             val tw = 0.5f + 0.5f * sin(clock * 3.3f + i * 2.1f)
@@ -2555,10 +2597,14 @@ class Wizard {
     // ---------------------------------------------------------------- corpo
 
     private val art = WizardArt(this)
+    /** Arte atual dos 8 magos (2D com volume, ver [HeroArt]); [WizardArt] ficou como reserva. */
+    private val hero = HeroArt(this)
     /** Todos os magos usam a arte nova em estilo rabisco (ver [WizardArt]). */
     private val newArt: Boolean get() = true
 
     private fun drawBody(canvas: Canvas) {
+        if (WizardSprites.draw(canvas, skin.id, clock, pose, castAmount)) return
+        hero.drawBody(canvas); return
         if (newArt) { art.drawBody(canvas); return }
         val ps = pose
         drawCapeBack(canvas)
@@ -2744,6 +2790,8 @@ class Wizard {
     }
 
     private fun drawDanglingFeet(canvas: Canvas, a: Float) {
+        if (WizardSprites.spec(skin.id) != null) return
+        hero.drawDanglingFeet(canvas, a); return
         if (newArt) { art.drawDanglingFeet(canvas, a); return }
         val kick = pose.kick
         for (side in intArrayOf(-1, 1)) {
@@ -4312,9 +4360,9 @@ class Wizard {
         // brilhos nos gomos
         stroke.color = Color.WHITE
         stroke.strokeWidth = 5f
-        rect.set(-86f, 6f, -50f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
-        rect.set(-40f, 10f, -2f, 46f); canvas.drawArc(rect, 205f, 70f, false, stroke)
-        rect.set(12f, 10f, 50f, 46f); canvas.drawArc(rect, 210f, 60f, false, stroke)
+        rect.set(-96f, -12f, -44f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
+        rect.set(-56f, -30f, 8f, 34f); canvas.drawArc(rect, 205f, 70f, false, stroke)
+        rect.set(-2f, -26f, 58f, 34f); canvas.drawArc(rect, 215f, 55f, false, stroke)
 
         // partículas brilhantes ao redor (procedurais: não gastam o pool)
         for (i in 0 until 7) {
@@ -4418,9 +4466,9 @@ class Wizard {
 
         stroke.color = Color.WHITE
         stroke.strokeWidth = 5f
-        rect.set(-86f, 6f, -50f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
-        rect.set(-40f, 10f, -2f, 46f); canvas.drawArc(rect, 205f, 70f, false, stroke)
-        rect.set(12f, 10f, 50f, 46f); canvas.drawArc(rect, 210f, 60f, false, stroke)
+        rect.set(-96f, -12f, -44f, 40f); canvas.drawArc(rect, 200f, 70f, false, stroke)
+        rect.set(-56f, -30f, 8f, 34f); canvas.drawArc(rect, 205f, 70f, false, stroke)
+        rect.set(-2f, -26f, 58f, 34f); canvas.drawArc(rect, 215f, 55f, false, stroke)
 
         // gotas que saltam e partículas brilhantes ao redor
         for (i in 0 until 4) {
@@ -4462,6 +4510,15 @@ class Wizard {
     // ---------------------------------------------------------------- auras (cosmético)
 
     /** [size] amplia só as partículas (nos cards elas precisam ser maiores para aparecer). */
+    /** Aura do cometa em volta do mago; com a ilustração a órbita abre para não sumir atrás dela. */
+    private fun drawAuraFit(canvas: Canvas, behind: Boolean) {
+        if (WizardSprites.spec(skin.id) == null) { drawAura(canvas, behind); return }
+        canvas.save()
+        canvas.scale(1.4f, 1.25f, 0f, -190f)
+        drawAura(canvas, behind, 1.6f)
+        canvas.restore()
+    }
+
     private fun drawAura(canvas: Canvas, behind: Boolean, size: Float = 1f) {
         when (auraStyle) {
             AuraStyle.NONE -> {}
@@ -4496,6 +4553,10 @@ class Wizard {
                 fill.color = withAlpha(PETAL_COLORS[i % PETAL_COLORS.size], (220 * a).toInt())
                 rect.set(px2 - 7f * size, py2 - 11f * size, px2 + 7f * size, py2 + 11f * size)
                 canvas.drawOval(rect, fill)
+                stroke.shader = null
+                stroke.color = withAlpha(0xFF9C3D7A.toInt(), (200 * a).toInt())
+                stroke.strokeWidth = 2.2f * size
+                canvas.drawOval(rect, stroke)
                 canvas.restore()
             }
             AuraStyle.TIDAL -> for (i in 0 until 2) {
@@ -4995,6 +5056,7 @@ class Wizard {
         const val INK = 6f
         const val PATROL_SPEED = 210f   // unidades locais/s (× escala = px/s)
         const val BLINK_TIME = 0.15f
+        const val FLOURISH_TIME = 0.55f
         const val REACT_END = 0.5f
         /** Construção com água: erguer o cajado (s) e duração total do gesto (s). */
         const val RAISE_TIME = 0.1f
@@ -5048,13 +5110,13 @@ class Wizard {
 
         /** Massa de trás da nuvem: união de círculos (calculada uma única vez). */
         fun cloudBackPath(): Path = cloudBack ?: union(
-            floatArrayOf(-100f, 16f, 28f, -68f, -2f, 38f, -24f, -18f, 44f, 26f, -22f, 48f, 74f, -4f, 38f, 106f, 16f, 26f),
-            -128f, -4f, 128f, 52f
+            floatArrayOf(-96f, 10f, 30f, -58f, -12f, 40f, -6f, -24f, 46f, 46f, -14f, 42f, 92f, 8f, 30f),
+            -122f, -2f, 122f, 50f
         ).also { cloudBack = it }
 
         fun cloudFrontPath(): Path = cloudFront ?: union(
-            floatArrayOf(-102f, 26f, 24f, -68f, 30f, 32f, -24f, 36f, 36f, 24f, 35f, 35f, 68f, 30f, 31f, 104f, 24f, 23f),
-            -120f, 30f, 120f, 66f
+            floatArrayOf(-104f, 30f, 26f, -70f, 14f, 38f, -24f, 2f, 46f, 28f, 4f, 44f, 72f, 16f, 36f, 106f, 32f, 24f),
+            -124f, 28f, 124f, 68f
         ).also { cloudFront = it }
 
         private fun union(circles: FloatArray, ol: Float, ot: Float, or: Float, ob: Float): Path {
