@@ -548,10 +548,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             else -> {
                 // Faixa de patrulha: toda a largura útil, abaixo do placar e acima dos blocos.
                 // A meia-largura visual do mago (nuvem/cajado/brilhos) é ~150 unidades locais.
-                val s = ws * 0.68f
+                // mago da partida ~25% maior; o topo do chapéu fica onde ficava (cresce para baixo)
+                val s = ws * 0.85f
                 val lo = layout.safeLeft + 150f * s
                 val hi = w - layout.safeRight - 165f * s
-                val feet = layout.contentTop + 205f * u + 372f * s
+                val feet = layout.contentTop + 205f * u + 372f * s + 78f * (s - ws * 0.68f)
                 wz.setHome(hi, feet, s, max(0f, hi - lo), 0f)
                 wizardBottomY = feet + 55f * s
                 val mv = engine.movingBlock

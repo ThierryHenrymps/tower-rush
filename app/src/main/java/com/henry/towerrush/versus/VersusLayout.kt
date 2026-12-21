@@ -80,8 +80,8 @@ class VersusLayout {
         wizardFeetY = hudBottom + 30f * u + 372f * stripScale
         panelTop = wizardFeetY + 40f * stripScale
 
-        // magos de batalha ~45% maiores, sem passar de 1/3 da metade da tela
-        wizardScale = min(worldScale * 0.6f, (w / 2f) / 640f)
+        // magos de batalha maiores (arte recortada em peças), sem invadir a metade do rival
+        wizardScale = min(worldScale * 0.74f, (w / 2f) / 540f)
         wizardAbovePx = WIZARD_ABOVE * wizardScale + 12f * u
         wizardBelowPx = WIZARD_BELOW * wizardScale + 24f * u
         battleFeetMin = hudBottom + wizardAbovePx
