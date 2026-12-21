@@ -163,9 +163,12 @@ class Wizard {
     private var vy = 0f
     private var placed = false
 
-    private var homeX = 0f
-    private var homeY = 0f
-    private var homeScale = 1f
+    var homeX = 0f
+        private set
+    var homeY = 0f
+        private set
+    var homeScale = 1f
+        private set
     private var stageX = 0f
     private var stageY = 0f
     private var stageScale = 1f
@@ -2357,7 +2360,7 @@ class Wizard {
 
         // aura própria (sempre sutil; forte na vitrine)
         val pulse = 0.8f + 0.2f * sin(clock * 2.1f)
-        val auraA = ((40f + 140f * auraBoost) * pulse + 50f * (ps.glow - 0.35f).coerceAtLeast(0f)).toInt().coerceIn(0, 200)
+        val auraA = ((22f + 158f * auraBoost) * pulse + 50f * (ps.glow - 0.35f).coerceAtLeast(0f)).toInt().coerceIn(0, 200)
         softGlow(canvas, 0f, -190f, 250f + 40f * auraBoost, skin.glow, auraA)
 
         drawSummonRing(canvas)
@@ -4942,24 +4945,27 @@ class Wizard {
     }
 
     private val glowShaders = HashMap<Int, Shader>()
+    private val GLOW_R = 256f
 
     /** Brilho suave (degradê radial). */
     internal fun softGlow(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
         if (r <= 0.5f || alpha <= 0) return
         val rgb = color and 0x00FFFFFF
         val sh = glowShaders.getOrPut(rgb) {
+            // raio real (não 1) — degradê de raio unitário ampliado vira anéis na GPU
             RadialGradient(
-                0f, 0f, 1f,
-                intArrayOf(0xFF000000.toInt() or rgb, 0x88000000.toInt() or rgb, rgb),
-                floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP
+                0f, 0f, GLOW_R,
+                intArrayOf(0xFF000000.toInt() or rgb, 0xAA000000.toInt() or rgb, 0x44000000 or rgb, 0x10000000 or rgb, rgb),
+                floatArrayOf(0f, 0.25f, 0.55f, 0.8f, 1f), Shader.TileMode.CLAMP
             )
         }
         canvas.save()
         canvas.translate(cx, cy)
-        canvas.scale(r, r)
+        canvas.scale(r / GLOW_R, r / GLOW_R)
         shaded.shader = sh
         shaded.alpha = alpha.coerceIn(0, 255)
-        canvas.drawCircle(0f, 0f, 1f, shaded)
+        shaded.isDither = true
+        canvas.drawCircle(0f, 0f, GLOW_R, shaded)
         shaded.shader = null
         shaded.alpha = 255
         canvas.restore()

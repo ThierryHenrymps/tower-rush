@@ -10,6 +10,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.SystemClock
 import com.henry.towerrush.data.BotRankingManager
 import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.powerups.PowerUpType
@@ -83,164 +84,138 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     // ------------------------------------------------------------------ tela inicial
 
+    /** Botão grande de jogar (tocar fora dos outros botões também começa a partida). */
+    val playButtonBounds = RectF()
+    private var pressedRect: RectF? = null
+    private var pressedAt = 0L
+
+    /** Marca [b] como pressionado (o botão afunda e volta). */
+    fun press(b: RectF) {
+        pressedRect = b
+        pressedAt = SystemClock.uptimeMillis()
+    }
+
+    private fun pressOf(b: RectF): Float {
+        if (pressedRect !== b) return 0f
+        val t = (SystemClock.uptimeMillis() - pressedAt) / 1000f
+        return if (t < 0.1f) 1f else (1f - (t - 0.1f) / 0.18f).coerceIn(0f, 1f)
+    }
+
     fun drawStartScreen(
         canvas: Canvas, width: Float, height: Float,
         pulseAlpha: Int, highScore: Int, time: Long, skin: WizardSkin,
         passLevel: Int = 0, passAlert: Boolean = false
     ) {
         val u = width / 941f
+        val t = time / 1000f
         ensureLogo(u)
 
-        // Recorde (canto superior esquerdo)
-        rect.set(34f * u, 40f * u, 300f * u, 142f * u)
-        drawGlass(canvas, rect, 26f * u)
-        drawCrownIcon(canvas, 96f * u, 66f * u, 62f * u, 46f * u, Color.WHITE)
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.typeface = mediumFace
-        textPaint.color = 0xFFE9DDFF.toInt()
-        textPaint.textSize = 25f * u
-        canvas.drawText("Recorde", 158f * u, 80f * u, textPaint)
-        textPaint.typeface = boldFace
-        textPaint.color = Color.WHITE
-        textPaint.textSize = 46f * u
-        canvas.drawText(highScore.toString(), 158f * u, 126f * u, textPaint)
-        textPaint.textAlign = Paint.Align.CENTER
+        // Recorde
+        rect.set(26f * u, 36f * u, 300f * u, 136f * u)
+        Cartoon.gemButton(canvas, rect, u, 0xFF4A2296.toInt(), 0xFF2A1160.toInt(), diamonds = false, cutK = 0.22f)
+        Cartoon.crown(canvas, 92f * u, 58f * u, 80f * u, 58f * u, u)
+        Cartoon.label(canvas, "Recorde", 212f * u, 80f * u, 25f * u, u, Color.WHITE, face = Cartoon.bold, outline = 0.18f)
+        Cartoon.label(canvas, highScore.toString(), 212f * u, 124f * u, 42f * u, u, Color.WHITE, face = Cartoon.black, outline = 0.2f)
 
-        // Configurações (canto superior direito)
-        rect.set(800f * u, 40f * u, 906f * u, 146f * u)
-        settingsButtonBounds.set(rect)
-        drawGlass(canvas, rect, 28f * u)
-        drawGear(canvas, rect.centerX(), rect.centerY(), 30f * u)
-
-        // Menu de skin do mago (ao lado de configurações, canto superior direito)
-        rect.set(676f * u, 40f * u, 782f * u, 146f * u)
-        wizardSkinButtonBounds.set(rect)
-        drawGlass(canvas, rect, 28f * u)
-        drawHatIcon(canvas, rect.centerX(), rect.centerY() + 22f * u, u, skin, time)
-
-        // Passe de Batalha (gratuito): estrela com o nível + alerta de recompensa disponível
-        rect.set(552f * u, 40f * u, 658f * u, 146f * u)
+        // Passe, magos e configurações
+        rect.set(556f * u, 36f * u, 662f * u, 136f * u)
         passButtonBounds.set(rect)
-        drawPassButton(canvas, rect, u, time, passLevel, passAlert)
+        squareButton(canvas, rect, u)
+        drawPassIcon(canvas, rect, u, t, passLevel, passAlert)
+
+        rect.set(680f * u, 36f * u, 786f * u, 136f * u)
+        wizardSkinButtonBounds.set(rect)
+        squareButton(canvas, rect, u)
+        val sink = pressOf(wizardSkinButtonBounds) * 5f * u
+        Cartoon.hat(canvas, rect.centerX(), rect.centerY() + 26f * u + sink, u, skin.main, skin.dark, skin.trim,
+            sin(t * 2f) * 3f * u)
+
+        rect.set(804f * u, 36f * u, 910f * u, 136f * u)
+        settingsButtonBounds.set(rect)
+        squareButton(canvas, rect, u)
+        val gy = rect.centerY() + pressOf(settingsButtonBounds) * 5f * u
+        canvas.save()
+        canvas.rotate(t * 12f, rect.centerX(), gy)
+        Cartoon.gear(canvas, rect.centerX(), gy, 32f * u, u)
+        canvas.restore()
 
         // Logo
         val bob = sin(time / 900.0).toFloat() * 6f * u
-        logo?.let { canvas.drawBitmap(it, (width - it.width) / 2f, 110f * u + bob, bitmapPaint) }
+        logo?.let { canvas.drawBitmap(it, (width - it.width) / 2f, 150f * u + bob, bitmapPaint) }
 
-        // Chamada para jogar
-        textPaint.typeface = boldFace
-        textPaint.textSize = 62f * u
-        textPaint.color = 0x66120430
-        canvas.drawText("CLIQUE PARA JOGAR", width / 2f, height * 0.745f + 4f * u, textPaint)
-        textPaint.color = Color.WHITE
-        textPaint.alpha = pulseAlpha
-        canvas.drawText("CLIQUE PARA JOGAR", width / 2f, height * 0.745f, textPaint)
-        textPaint.alpha = 255
+        // CLIQUE PARA JOGAR: faixa escura com moldura de joia (tocar em qualquer lugar também joga)
+        val pcy = height * 0.752f
+        playButtonBounds.set(width / 2f - 300f * u, pcy - 52f * u, width / 2f + 300f * u, pcy + 52f * u)
+        val pp = pressOf(playButtonBounds)
+        Cartoon.gemButton(canvas, playButtonBounds, u, 0xFF3A1A78.toInt(), 0xFF1E0C46.toInt(), pp, 0xFFB98CFF.toInt(), cutK = 0.5f)
+        val glow = 0.75f + 0.25f * sin(t * 3.2f)
+        Cartoon.label(canvas, "CLIQUE PARA JOGAR", width / 2f, pcy + 17f * u + pp * 5f * u, 50f * u, u,
+            Cartoon.mix(0xFFE8D8FF.toInt(), Color.WHITE, glow), face = Cartoon.black, outline = 0.16f)
 
         drawStoreButton(canvas, width, height, u)
         drawBotRankingButton(canvas, width, height, u)
         drawVersusButton(canvas, width, height, u, time)
     }
 
-    /** Entrada do modo 1v1 (Duelo de Magos). */
-    private fun drawVersusButton(canvas: Canvas, width: Float, height: Float, u: Float, time: Long) {
-        // mesma linha da loja, à direita dela
-        val cy = height * BUTTON_ROW_Y
-        versusButtonBounds.set(width / 2f + 10f * u, cy - 70f * u, width / 2f + 440f * u, cy + 70f * u)
-        val r = 70f * u
-        val glow = 0.5f + 0.5f * sin(time / 400.0).toFloat()
-        strokePaint.shader = null
-        strokePaint.color = 0xFFFF4FA3.toInt()
-        strokePaint.alpha = (50 + 60 * glow).toInt()
-        strokePaint.strokeWidth = 16f * u
-        canvas.drawRoundRect(versusButtonBounds, r, r, strokePaint)
-        strokePaint.alpha = 255
-        fillPaint.shader = LinearGradient(
-            versusButtonBounds.left, 0f, versusButtonBounds.right, 0f,
-            0xFF4B7BFF.toInt(), 0xFFE0457B.toInt(), Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(versusButtonBounds, r, r, fillPaint)
-        fillPaint.shader = null
-        fillPaint.color = 0x22FFFFFF
-        rect2.set(versusButtonBounds.left + 8f * u, versusButtonBounds.top + 6f * u, versusButtonBounds.right - 8f * u, cy - 4f * u)
-        canvas.drawRoundRect(rect2, r - 8f * u, r - 8f * u, fillPaint)
-        strokePaint.color = 0xCCFFFFFF.toInt()
-        strokePaint.strokeWidth = 3f * u
-        canvas.drawRoundRect(versusButtonBounds, r, r, strokePaint)
+    private fun squareButton(canvas: Canvas, r: RectF, u: Float) {
+        Cartoon.gemButton(canvas, r, u, 0xFF6A35C8.toInt(), 0xFF3A1888.toInt(), pressOf(r), diamonds = false, cutK = 0.24f)
+    }
+
+    private fun drawPassIcon(canvas: Canvas, r: RectF, u: Float, t: Float, level: Int, alert: Boolean) {
+        val dy = pressOf(r) * 5f * u
+        val cx = r.centerX()
+        val cy = r.centerY() - 12f * u + dy
+        Cartoon.starIcon(canvas, cx, cy, 30f * u * (1f + 0.05f * sin(t * 3f)), u, 0xFFFFF08A.toInt(), 0xFFFF7FCF.toInt())
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = blackFace
-        textPaint.color = Color.WHITE
-        textPaint.textSize = 46f * u
-        canvas.drawText("⚔ DUELO 1v1", versusButtonBounds.centerX(), cy + 16f * u, textPaint)
+        textPaint.textSize = 19f * u
+        textPaint.color = 0xFF5A1A6A.toInt()
+        canvas.drawText(level.toString(), cx, cy + 7f * u, textPaint)
+        Cartoon.label(canvas, "PASSE", cx, r.bottom - 14f * u + dy, 20f * u, u, face = Cartoon.black, outline = 0.2f)
+        if (alert) {
+            val bx = r.right - 8f * u
+            val by = r.top + 8f * u
+            val rad = 14f * u * (1f + 0.15f * sin(t * 6f))
+            path.reset()
+            path.addCircle(bx, by, rad, Path.Direction.CW)
+            fillPaint.shader = null
+            fillPaint.color = 0xFFFF3D6E.toInt()
+            canvas.drawPath(path, fillPaint)
+            Cartoon.ink(canvas, path, u, 3.5f)
+            Cartoon.label(canvas, "!", bx, by + 7f * u, 20f * u, u, outline = 0.1f)
+        }
+    }
+
+    /** Entrada do modo 1v1 (Duelo de Magos). */
+    private fun drawVersusButton(canvas: Canvas, width: Float, height: Float, u: Float, time: Long) {
+        val cy = height * BUTTON_ROW_Y
+        versusButtonBounds.set(width / 2f + 14f * u, cy - 62f * u, width / 2f + 440f * u, cy + 62f * u)
+        val pp = pressOf(versusButtonBounds)
+        Cartoon.gemButton(canvas, versusButtonBounds, u, 0xFF9B4DFF.toInt(), 0xFF5418C8.toInt(), pp)
+        val dy = pp * 5f * u
+        Cartoon.swords(canvas, versusButtonBounds.left + 90f * u, cy - 2f * u + dy, 70f * u, u)
+        Cartoon.label(canvas, "DUELO 1v1", versusButtonBounds.centerX() + 40f * u, cy + 15f * u + dy, 44f * u, u)
     }
 
     private fun drawBotRankingButton(canvas: Canvas, width: Float, height: Float, u: Float) {
-        val cy = height * 0.95f
-        botRankingButtonBounds.set(width / 2f - 240f * u, cy - 48f * u, width / 2f + 240f * u, cy + 48f * u)
-        val r = 48f * u
-        drawGlass(canvas, botRankingButtonBounds, r, 0xE61A072E.toInt(), 0x66FFFFFF.toInt())
-
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = boldFace
-        textPaint.color = Color.WHITE
-        textPaint.textSize = 30f * u
-        canvas.drawText("🏆  CLASSIFICAÇÃO DIÁRIA", width / 2f, cy + 11f * u, textPaint)
+        val cy = height * 0.94f
+        botRankingButtonBounds.set(width / 2f - 250f * u, cy - 44f * u, width / 2f + 250f * u, cy + 44f * u)
+        val pp = pressOf(botRankingButtonBounds)
+        Cartoon.gemButton(canvas, botRankingButtonBounds, u, 0xFF4A2296.toInt(), 0xFF2A1160.toInt(), pp, cutK = 0.5f)
+        val dy = pp * 5f * u
+        Cartoon.trophy(canvas, botRankingButtonBounds.left + 76f * u, cy - 2f * u + dy, 48f * u, u)
+        Cartoon.label(canvas, "CLASSIFICAÇÃO DIÁRIA", botRankingButtonBounds.centerX() + 30f * u, cy + 10f * u + dy, 28f * u, u,
+            face = Cartoon.black, outline = 0.18f)
     }
 
     private fun drawStoreButton(canvas: Canvas, width: Float, height: Float, u: Float) {
         val cy = height * BUTTON_ROW_Y
-        storeButtonBounds.set(width / 2f - 440f * u, cy - 70f * u, width / 2f - 10f * u, cy + 70f * u)
-        val r = 70f * u
-        if (glowShader == null || glowShaderW != width) {
-            glowShaderW = width
-            glowShader = LinearGradient(
-                storeButtonBounds.left, 0f, storeButtonBounds.right, 0f,
-                intArrayOf(0xFF7B3DFF.toInt(), 0xFFD07CFF.toInt(), 0xFF7B3DFF.toInt()),
-                null, Shader.TileMode.CLAMP
-            )
-        }
-        // brilho externo
-        strokePaint.shader = glowShader
-        strokePaint.alpha = 60
-        strokePaint.strokeWidth = 16f * u
-        canvas.drawRoundRect(storeButtonBounds, r, r, strokePaint)
-        // corpo
-        fillPaint.color = 0xE60F0722.toInt()
-        canvas.drawRoundRect(storeButtonBounds, r, r, fillPaint)
-        strokePaint.alpha = 255
-        strokePaint.strokeWidth = 4f * u
-        canvas.drawRoundRect(storeButtonBounds, r, r, strokePaint)
-        strokePaint.shader = null
-
-        // sacola
-        val bx = storeButtonBounds.left + 82f * u
-        rect2.set(bx - 30f * u, cy - 14f * u, bx + 30f * u, cy + 40f * u)
-        fillPaint.color = Color.WHITE
-        canvas.drawRoundRect(rect2, 12f * u, 12f * u, fillPaint)
-        strokePaint.color = Color.WHITE
-        strokePaint.strokeWidth = 7f * u
-        rect2.set(bx - 17f * u, cy - 42f * u, bx + 17f * u, cy - 0f * u)
-        canvas.drawArc(rect2, 180f, 180f, false, strokePaint)
-        fillPaint.color = 0xFF7B3DFF.toInt()
-        canvas.drawCircle(bx, cy + 14f * u, 7f * u, fillPaint)
-
-        // divisor + texto + seta
-        strokePaint.color = 0x55FFFFFF
-        strokePaint.strokeWidth = 3f * u
-        canvas.drawLine(storeButtonBounds.left + 146f * u, cy - 34f * u, storeButtonBounds.left + 146f * u, cy + 34f * u, strokePaint)
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.typeface = boldFace
-        textPaint.color = Color.WHITE
-        textPaint.textSize = 50f * u
-        canvas.drawText("STORE", storeButtonBounds.left + 172f * u, cy + 18f * u, textPaint)
-        textPaint.textAlign = Paint.Align.CENTER
-        val ax = storeButtonBounds.right - 46f * u
-        strokePaint.color = Color.WHITE
-        strokePaint.strokeWidth = 7f * u
-        strokePaint.strokeCap = Paint.Cap.ROUND
-        canvas.drawLine(ax - 8f * u, cy - 17f * u, ax + 8f * u, cy, strokePaint)
-        canvas.drawLine(ax + 8f * u, cy, ax - 8f * u, cy + 17f * u, strokePaint)
-        strokePaint.strokeCap = Paint.Cap.BUTT
+        storeButtonBounds.set(width / 2f - 440f * u, cy - 62f * u, width / 2f - 14f * u, cy + 62f * u)
+        val pp = pressOf(storeButtonBounds)
+        Cartoon.gemButton(canvas, storeButtonBounds, u, 0xFF9B4DFF.toInt(), 0xFF5418C8.toInt(), pp)
+        val dy = pp * 5f * u
+        Cartoon.cart(canvas, storeButtonBounds.left + 100f * u, cy - 6f * u + dy, u)
+        Cartoon.label(canvas, "STORE", storeButtonBounds.centerX() + 46f * u, cy + 17f * u + dy, 48f * u, u)
     }
 
     // ------------------------------------------------------------------ HUD
@@ -1373,16 +1348,107 @@ class UIRenderer(private val storeManager: StoreManager) {
         if (logo != null && logoU == u) return
         logo?.recycle()
         logoU = u
-        val lw = (640f * u).toInt().coerceAtLeast(64)
-        val lh = (390f * u).toInt().coerceAtLeast(64)
+        val lw = (700f * u).toInt().coerceAtLeast(64)
+        val lh = (440f * u).toInt().coerceAtLeast(64)
         val bmp = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = lw / 2f
 
-        fancyText(c, "TOWER", cx, 200f * u, 470f * u, 0xFFFFFFFF.toInt(), 0xFFE9DEFF.toInt(), 0xFFB6A4E8.toInt(), 9f * u, 0xFF1D0A45.toInt())
-        fancyText(c, "RUSH", cx, 335f * u, 480f * u, 0xFFEE95FF.toInt(), 0xFF9B3BF0.toInt(), 0xFF5A1FB0.toInt(), 13f * u, 0xFF1D0A45.toInt())
-        drawBigCrown(c, cx, 2f * u, 130f * u, 92f * u)
+        // redemoinho de magia em volta do logo
+        val swirl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        val oval = RectF(cx - 330f * u, 150f * u, cx + 330f * u, 330f * u)
+        c.save()
+        c.rotate(-10f, cx, 240f * u)
+        for ((wdt, col) in listOf(26f to 0x33B061FF, 14f to 0x88C58BFF.toInt(), 5f to 0xEEF2DDFF.toInt())) {
+            swirl.strokeWidth = wdt * u
+            swirl.color = col
+            c.drawArc(oval, 150f, 120f, false, swirl)
+            c.drawArc(oval, 330f, 95f, false, swirl)
+        }
+        c.restore()
+        cartoonWord(c, "TOWER", cx, 240f * u, 470f * u, u, 0xFFFFFFFF.toInt(), 0xFFD6CCEB.toInt(), 0xFF6B4FB0.toInt(), 12f * u, 0)
+        cartoonWord(c, "RUSH", cx, 382f * u, 500f * u, u, 0xFFEFA8FF.toInt(), 0xFF8A2BE2.toInt(), 0xFF3F1488.toInt(), 16f * u, 1)
+        Cartoon.crown(c, cx, 6f * u, 170f * u, 118f * u, u)
+        Cartoon.sparkle(c, cx + 270f * u, 168f * u, 18f * u, Color.WHITE, u)
+        Cartoon.sparkle(c, cx - 280f * u, 330f * u, 14f * u, 0xFFFFE98A.toInt(), u)
         logo = bmp
+    }
+
+    /**
+     * Palavra do logo letra a letra: cada letra levemente girada (letreiro à mão), contorno de
+     * nanquim grosso, extrusão, degradê no rosto e brilho na parte de cima.
+     */
+    private fun cartoonWord(
+        c: Canvas, text: String, cx: Float, baseline: Float, targetW: Float, u: Float,
+        top: Int, bottom: Int, side: Int, depth: Float, seed: Int
+    ) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.typeface = blackFace
+        p.textSkewX = -0.1f
+        p.textSize = 100f
+        val size = 100f * targetW / p.measureText(text)
+        p.textSize = size
+        val word = Path()
+        val one = Path()
+        val m = android.graphics.Matrix()
+        var x = cx - p.measureText(text) / 2f
+        val tilt = floatArrayOf(-1f, 0.8f, -0.5f, 1f, -0.8f, 0.5f)
+        val lift = floatArrayOf(0.006f, -0.008f, 0.004f, -0.006f, 0.008f, -0.004f)
+        for (i in text.indices) {
+            val ch = text.substring(i, i + 1)
+            val adv = p.measureText(ch)
+            one.reset()
+            p.getTextPath(ch, 0, 1, x, baseline, one)
+            m.setRotate(tilt[(i + seed) % tilt.size], x + adv / 2f, baseline - size * 0.35f)
+            m.postTranslate(0f, lift[(i + seed * 2) % lift.size] * size)
+            one.transform(m)
+            // a fonte desenha letras com traços sobrepostos: une tudo para o contorno não aparecer por dentro
+            word.op(one, Path.Op.UNION)
+            x += adv
+        }
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+            color = Cartoon.INK
+        }
+        // brilho roxo atrás das letras
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            color = 0x66A35CFF
+            strokeWidth = size * 0.42f
+            maskFilter = android.graphics.BlurMaskFilter(size * 0.12f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        c.drawPath(word, glow)
+        // contorno grosso (rosto + base da extrusão)
+        ink.strokeWidth = size * 0.17f
+        c.save(); c.translate(0f, depth); c.drawPath(word, ink); c.restore()
+        c.drawPath(word, ink)
+        // extrusão
+        p.style = Paint.Style.FILL
+        p.color = side
+        var i = depth
+        while (i >= 1f) {
+            c.save(); c.translate(0f, i); c.drawPath(word, p); c.restore()
+            i -= 1.5f
+        }
+        // rosto
+        p.shader = LinearGradient(0f, baseline - size * 0.78f, 0f, baseline, top, bottom, Shader.TileMode.CLAMP)
+        c.drawPath(word, p)
+        p.shader = null
+        // brilho em faixa no terço de cima
+        c.save()
+        c.clipPath(word)
+        p.color = 0x55FFFFFF
+        c.drawRect(cx - targetW, baseline - size * 0.82f, cx + targetW, baseline - size * 0.52f, p)
+        c.restore()
+        // traço fino de nanquim por cima, para a letra ficar com cara de desenhada
+        ink.strokeWidth = size * 0.035f
+        c.drawPath(word, ink)
     }
 
     private fun fancyText(
@@ -1413,34 +1479,5 @@ class UIRenderer(private val storeManager: StoreManager) {
         }
         p.shader = LinearGradient(0f, baseline - size * 0.75f, 0f, baseline, top, bottom, Shader.TileMode.CLAMP)
         c.drawText(text, cx, baseline, p)
-    }
-
-    private fun drawBigCrown(c: Canvas, cx: Float, top: Float, cw: Float, ch: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val pth = Path()
-        c.save()
-        c.rotate(-6f, cx, top + ch)
-        crownPath(pth, cx, top, cw, ch)
-
-        p.style = Paint.Style.STROKE
-        p.strokeJoin = Paint.Join.ROUND
-        p.strokeWidth = cw * 0.06f
-        p.color = 0xFF1D0A45.toInt()
-        c.drawPath(pth, p)
-
-        p.style = Paint.Style.FILL
-        p.shader = LinearGradient(0f, top, 0f, top + ch, 0xFFFFE27A.toInt(), 0xFFF2A92B.toInt(), Shader.TileMode.CLAMP)
-        c.drawPath(pth, p)
-        p.shader = null
-
-        p.color = 0xFFD98A12.toInt()
-        c.drawRect(cx - cw / 2f, top + ch * 0.78f, cx + cw / 2f, top + ch, p)
-        p.color = 0xFFFFE9A0.toInt()
-        c.drawCircle(cx - cw / 2f, top + ch * 0.28f, cw * 0.07f, p)
-        c.drawCircle(cx, top + ch * 0.08f, cw * 0.07f, p)
-        c.drawCircle(cx + cw / 2f, top + ch * 0.28f, cw * 0.07f, p)
-        p.color = 0xFFE5334B.toInt()
-        c.drawCircle(cx, top + ch * 0.89f, cw * 0.05f, p)
-        c.restore()
     }
 }

@@ -59,6 +59,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+/** Tempo entre o toque num botão da tela inicial e a ação (para o botão afundar). */
+private const val HOME_PRESS_MS = 130L
+
 class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, Runnable {
 
     private var gameThread: Thread? = null
@@ -138,6 +141,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var seenPlacements = 0
     /** Toque da partida clássica: aplicado na thread do jogo (sem corrida com o desenho). */
     @Volatile private var pendingTap = false
+    private var homePressPending = false
 
     // Torre decorativa da tela inicial (não participa da lógica do jogo).
     private val showcaseTower = Tower()
@@ -517,8 +521,14 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 wz.setHome(skinScreen.wizardX, skinScreen.wizardFeet, skinScreen.wizardScale, 0f, 0f)
                 wz.clearLookTarget()
             }
-            GameState.START, GameState.STORE, GameState.BOT_RANKING, GameState.SETTINGS -> {
-                val s = ws * 0.85f
+            GameState.START -> {
+                val s = ws * 1.25f
+                wz.setHome(w / 2f, h * 0.585f, s, 40f * s, 40f * s)
+                wz.clearLookTarget()
+            }
+            GameState.STORE, GameState.BOT_RANKING, GameState.SETTINGS -> {
+                // mago da tela inicial ~30% maior que antes (0.85 -> 1.1)
+                val s = ws * (if (engine.state == GameState.START) 1.1f else 0.85f)
                 val cx = min(w * 0.80f, w - layout.safeRight - 150f * s)
                 wz.setHome(cx, h * 0.58f, s, 70f * s, max(0f, w - layout.safeRight - 140f * s - cx))
                 wz.clearLookTarget()
@@ -613,11 +623,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
         when (engine.state) {
             GameState.START -> {
-                if (storeManager.getCurrentTheme().id == "aquatic") {
-                    menuWaterTower.draw(canvas, w, h, frameTime)
-                } else {
-                    drawShowcase(canvas, w, h)
-                }
+                // mago no centro, em cima da ilha grande (arte de referência da home)
+                backgroundRenderer.drawHeroIsland(canvas, w / 2f, wizard.homeY + 46f * wizard.homeScale, w * 0.62f, frameTime)
                 wizard.draw(canvas)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 ui(canvas) { cw, ch ->
@@ -1254,31 +1261,37 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (event.action != MotionEvent.ACTION_DOWN) return true
 
             if (engine.state == GameState.START) {
-                if (uiRenderer.passButtonBounds.contains(x, y)) {
-                    openBattlePass()
-                    return true
+                // o botão afunda e a ação vem logo depois (dá para ver o toque)
+                if (homePressPending) return true
+                val b = when {
+                    uiRenderer.passButtonBounds.contains(x, y) -> uiRenderer.passButtonBounds
+                    uiRenderer.versusButtonBounds.contains(x, y) -> uiRenderer.versusButtonBounds
+                    uiRenderer.storeButtonBounds.contains(x, y) -> uiRenderer.storeButtonBounds
+                    uiRenderer.botRankingButtonBounds.contains(x, y) -> uiRenderer.botRankingButtonBounds
+                    uiRenderer.settingsButtonBounds.contains(x, y) -> uiRenderer.settingsButtonBounds
+                    uiRenderer.wizardSkinButtonBounds.contains(x, y) -> uiRenderer.wizardSkinButtonBounds
+                    else -> uiRenderer.playButtonBounds // tocar em qualquer outro lugar também joga
                 }
-                if (uiRenderer.versusButtonBounds.contains(x, y)) {
-                    engine.state = GameState.VERSUS_SETUP
-                    soundManager.playWizard(WizardSfx.TWINKLE)
-                    return true
-                }
-                if (uiRenderer.storeButtonBounds.contains(x, y)) {
-                    engine.state = GameState.STORE
-                    return true
-                }
-                if (uiRenderer.botRankingButtonBounds.contains(x, y)) {
-                    engine.state = GameState.BOT_RANKING
-                    return true
-                }
-                if (uiRenderer.settingsButtonBounds.contains(x, y)) {
-                    engine.state = GameState.SETTINGS
-                    return true
-                }
-                if (uiRenderer.wizardSkinButtonBounds.contains(x, y)) {
-                    openSkinScreen()
-                    return true
-                }
+                uiRenderer.press(b)
+                soundManager.playWizard(WizardSfx.POP)
+                homePressPending = true
+                postDelayed({
+                    homePressPending = false
+                    if (engine.state != GameState.START) return@postDelayed
+                    when (b) {
+                        uiRenderer.passButtonBounds -> openBattlePass()
+                        uiRenderer.versusButtonBounds -> {
+                            engine.state = GameState.VERSUS_SETUP
+                            soundManager.playWizard(WizardSfx.TWINKLE)
+                        }
+                        uiRenderer.storeButtonBounds -> engine.state = GameState.STORE
+                        uiRenderer.botRankingButtonBounds -> engine.state = GameState.BOT_RANKING
+                        uiRenderer.settingsButtonBounds -> engine.state = GameState.SETTINGS
+                        uiRenderer.wizardSkinButtonBounds -> openSkinScreen()
+                        else -> pendingTap = true
+                    }
+                }, HOME_PRESS_MS)
+                return true
             }
 
             if (engine.state == GameState.STORE) {
