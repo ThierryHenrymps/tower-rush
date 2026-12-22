@@ -63,6 +63,9 @@ class BackgroundRenderer {
     private var foliage: Bitmap? = null
     private var skyline: Bitmap? = null
     private val frontItems = ArrayList<Item>()
+    /** Céu da partida: nuvens e ilhinhas só nas laterais, longe da torre. */
+    private val gameItems = ArrayList<Item>()
+    private var gameGlowShader: Shader? = null
 
     private val starX = FloatArray(44)
     private val starY = FloatArray(44)
@@ -134,37 +137,25 @@ class BackgroundRenderer {
 
     private fun drawGameScene(canvas: Canvas, time: Long, off: Float, blend: Float) {
         val a255 = (blend * 255f).toInt().coerceIn(0, 255)
+        // céu roxo mágico da identidade (mesma família da tela inicial)
         paint.shader = gameSkyShader
+        paint.alpha = a255
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = gameGlowShader
         paint.alpha = a255
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
 
-        // ao subir, o céu fica um pouco mais profundo
+        // ao subir, o céu fica mais profundo e mais estrelado
         val tint = (off / (h * 12f)).coerceIn(0f, 1f)
         if (tint > 0.01f) {
-            paint.color = Color.argb((tint * 90f * blend).toInt(), 12, 26, 60)
+            paint.color = Color.argb((tint * 110f * blend).toInt(), 10, 6, 30)
             canvas.drawRect(0f, 0f, w, h, paint)
         }
-
-        // feixes de luz
-        val sway = sin(time / 4200.0).toFloat() * w * 0.02f
-        canvas.save()
-        canvas.translate(sway, 0f)
-        paint.shader = gameBeamShader
-        paint.alpha = a255
-        canvas.drawPath(gameBeam1, paint)
-        canvas.drawPath(gameBeam2, paint)
-        paint.shader = null
-        canvas.restore()
-
-        // bolhas
-        val u = w / 1080f
-        for (i in bubX.indices) {
-            val y = mod(frac(bubY[i] - time * bubSpeed[i] * 0.000018f) * h + off * 0.5f, h)
-            val x = bubX[i] * w + sin(time / 1700.0 + bubPhase[i]).toFloat() * w * 0.01f
-            paint.color = Color.argb((120f * blend).toInt(), 220, 242, 255)
-            canvas.drawCircle(x, y, bubR[i] * 1080f * u, paint)
-        }
+        drawStars(canvas, time, (0.45f + 0.55f * tint) * blend)
+        // nuvens e ilhas ao longe, nas laterais (a torre continua em destaque)
+        for (item in gameItems) drawItem(canvas, item, time, off, blend * (1f - 0.4f * tint))
+        if (blend > 0.5f) drawParticles(canvas, time, off)
         paint.alpha = 255
     }
 
@@ -481,8 +472,13 @@ class BackgroundRenderer {
 
         gameSkyShader = LinearGradient(
             0f, 0f, 0f, h,
-            intArrayOf(0xFF35506B.toInt(), 0xFF3E6F79.toInt(), 0xFF55A58F.toInt(), 0xFF74E3A4.toInt(), 0xFF8CFFC0.toInt()),
-            floatArrayOf(0f, 0.30f, 0.55f, 0.78f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(0xFF170D38.toInt(), 0xFF26125E.toInt(), 0xFF3B1C86.toInt(), 0xFF5A2DA8.toInt(), 0xFF8A4CCB.toInt()),
+            floatArrayOf(0f, 0.28f, 0.55f, 0.8f, 1f), Shader.TileMode.CLAMP
+        )
+        // brilho mágico suave atrás da torre (termina na mesma cor com alfa 0)
+        gameGlowShader = LinearGradient(
+            0f, h * 0.35f, 0f, h,
+            intArrayOf(0x00E77CEB, 0x22E77CEB, 0x40E77CEB), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
         )
         gameBeamShader = LinearGradient(
             0f, 0f, 0f, h * 0.6f, 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP
@@ -535,6 +531,17 @@ class BackgroundRenderer {
         items.add(Item(true, 0, 0.70f, 0.47f, 0.62f, 0.42f, 0.003f, 0f, 235))
         items.add(Item(true, 1, 0.80f, 0.70f, 0.70f, 0.50f, 0.004f, 0f, 240))
         items.sortBy { it.depth }
+
+        gameItems.clear()
+        gameItems.add(Item(true, 0, 0.00f, 0.12f, 0.46f, 0.05f, 0.004f, 0f, 70))
+        gameItems.add(Item(true, 1, 0.55f, 0.42f, 0.40f, 0.07f, 0.005f, 0f, 60))
+        gameItems.add(Item(false, 3, 0.07f, 0.30f, 0.15f, 0.10f, 0f, 0.5f, 190))
+        gameItems.add(Item(false, 1, 0.94f, 0.62f, 0.14f, 0.12f, 0f, 1.7f, 190))
+        gameItems.add(Item(false, 4, 0.05f, 0.98f, 0.16f, 0.14f, 0f, 2.2f, 190))
+        gameItems.add(Item(false, 0, 0.93f, 1.26f, 0.13f, 0.11f, 0f, 3.3f, 190))
+        gameItems.add(Item(true, 2, 0.20f, 0.78f, 0.55f, 0.26f, 0.006f, 0f, 95))
+        gameItems.add(Item(true, 0, 0.75f, 1.12f, 0.50f, 0.30f, 0.007f, 0f, 105))
+        gameItems.sortBy { it.depth }
 
         frontItems.clear()
         frontItems.add(Item(true, 2, 0.85f, 0.93f, 0.70f, 1.05f, 0.012f, 0f, 225))

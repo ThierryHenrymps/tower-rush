@@ -541,7 +541,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.GAME_OVER, GameState.NEW_RECORD -> {
                 // sentado no canto do card de pontuação da tela de derrota
                 uiRenderer.gameOverWizardAnchor(layout.contentWidth, layout.contentHeight, goAnchor)
-                val s = u * 0.6f
+                val s = u * 0.5f
                 wz.setHome(layout.contentLeft + goAnchor[0], layout.contentTop + goAnchor[1], s, 0f, 0f)
                 wz.clearLookTarget()
             }
@@ -552,7 +552,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 val s = ws * 0.85f
                 val lo = layout.safeLeft + 150f * s
                 val hi = w - layout.safeRight - 165f * s
-                val feet = layout.contentTop + 205f * u + 372f * s + 78f * (s - ws * 0.68f)
+                val feet = layout.contentTop + 245f * u + 372f * s + 78f * (s - ws * 0.68f)   // abaixo do placar
                 wz.setHome(hi, feet, s, max(0f, hi - lo), 0f)
                 wizardBottomY = feet + 55f * s
                 val mv = engine.movingBlock
