@@ -1,6 +1,7 @@
 package com.henry.towerrush.versus
 
 import android.os.SystemClock
+import com.henry.towerrush.entities.WizardMagicFx
 import com.henry.towerrush.arena.Arena
 import com.henry.towerrush.data.GamePreferences
 import com.henry.towerrush.entities.Wizard
@@ -9,6 +10,7 @@ import com.henry.towerrush.entities.WizardSkin
 import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.powerups.PowerUpType
 import com.henry.towerrush.store.StoreManager
+import kotlin.math.min
 import kotlin.random.Random
 
 /**
@@ -478,18 +480,19 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
             // resultado: os dois voltam para a faixa abaixo do HUD, cada um na sua metade
             val s = l.stripScale
             val feet = l.wizardFeetY
-            val pLo = l.safeLeft + 160f * s
+            val pLo = l.safeLeft + WizardMagicFx.HALF_WIDTH * s
             val pHi = l.width / 2f - 175f * s
             playerWizard.setHome(pHi, feet, s, (pHi - pLo).coerceAtLeast(0f), 0f)
             val bLo = l.width / 2f + 175f * s
-            val bHi = l.width - l.safeRight - 160f * s
+            val bHi = l.width - l.safeRight - WizardMagicFx.HALF_WIDTH * s
             botWizard.setHome(bLo, feet, s, 0f, (bHi - bLo).coerceAtLeast(0f))
         } else {
             // batalha: cada mago flutua sobre a própria torre, perto do centro, encarando o rival,
             // e sobe junto com ela (a câmera reserva esse espaço acima do trajeto do bloco)
             val s = l.wizardScale
             val inner = l.width / 2f - 22f * l.u - 170f * s
-            val room = 110f * s
+            // espaço para passear sem a magia em volta sair da tela
+            val room = min(110f * s, inner - l.safeLeft - WizardMagicFx.HALF_WIDTH * s).coerceAtLeast(0f)
             // Pequeno Feiticeiro: o mago atingido encolhe (e volta ao normal) aos poucos
             tinyScale[0] += ((if (player.hasCurse(VersusCurse.TINY)) TINY_WIZARD else 1f) - tinyScale[0]) * 0.08f
             tinyScale[1] += ((if (bot.hasCurse(VersusCurse.TINY)) TINY_WIZARD else 1f) - tinyScale[1]) * 0.08f

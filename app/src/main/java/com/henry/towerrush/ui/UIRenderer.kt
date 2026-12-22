@@ -1271,6 +1271,9 @@ class UIRenderer(private val storeManager: StoreManager) {
 
     // ------------------------------------------------------------------ logo (pré-renderizado)
 
+    /** Base do logo do menu (coordenadas do conteúdo), para o chapéu do mago não ficar atrás dele. */
+    fun logoBottom(u: Float): Float = 150f * u + (logo?.height ?: 0) + 6f * u
+
     private fun ensureLogo(u: Float) {
         if (logo != null && logoU == u) return
         logo?.recycle()

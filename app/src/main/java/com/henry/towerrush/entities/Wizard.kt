@@ -491,8 +491,14 @@ class Wizard {
     }
 
     /** Floreio rápido do cajado ao colocar um bloco (só visual). */
-    fun flourish() { flourishT = 0f }
+    fun flourish() { flourishT = 0f; launchT = 0f }
     private var flourishT = -1f
+
+    /** Tempo desde o último lançamento de magia (onda e faíscas do [WizardMagicFx]); -1 = nenhum. */
+    private var launchT = -1f
+    /** Força da magia em volta; muda aos poucos (apaga quando o mago é derrubado). */
+    private var magicPower = 1f
+    private val magicFrame = WizardMagicFx.Frame()
 
     /** Quanto o mago está conjurando agora (0..1): floreio, feitiço, construção com água, finalização. */
     internal val castAmount: Float
@@ -815,6 +821,9 @@ class Wizard {
         val dt = 1f / 60f
         clock += dt
         if (flourishT >= 0f) { flourishT += dt; if (flourishT > FLOURISH_TIME) flourishT = -1f }
+        if (launchT >= 0f) { launchT += dt; if (launchT > LAUNCH_FX_TIME) launchT = -1f }
+        val magicGoal = if (phase == Phase.KNOCKED || phase == Phase.FALLEN) 0f else 1f - 0.45f * pose.hatDroop.coerceIn(0f, 1f)
+        magicPower += (magicGoal - magicPower) * (dt * 5f).coerceAtMost(1f)
         if (phase == Phase.HIDDEN) {
             updateParticles()
             return
@@ -979,6 +988,7 @@ class Wizard {
             orbStartY = tipScreenY
             orbX = orbStartX; orbY = orbStartY
             trailCount = 0
+            launchT = 0f
             burst(tipScreenX, tipScreenY, 18, 8f * scale)
         }
         if (orbLaunched && castT < IMPACT_AT) {
@@ -1348,6 +1358,7 @@ class Wizard {
             finStartX = tipScreenX; finStartY = tipScreenY
             finX = finStartX; finY = finStartY
             finTrailN = 0
+            launchT = 0f
             sfx(WizardSfx.FINALE_LAUNCH)
             voice(Voice.CAST)
             burst(tipScreenX, tipScreenY, 24, 11f * scale)
@@ -2343,7 +2354,8 @@ class Wizard {
             drawGatherCircle(canvas)
             drawFinaleCharge(canvas, behind = true)
             if (bodyAlpha < 0.99f) {
-                canvas.saveLayerAlpha(x - 420f * scale, y - 640f * scale, x + 420f * scale, y + 320f * scale, (255 * bodyAlpha).toInt())
+                // camada do tamanho da tela: uma caixa em volta do mago cortaria a magia
+                canvas.saveLayerAlpha(null, (255 * bodyAlpha).toInt())
                 drawCharacter(canvas)
                 canvas.restore()
             } else {
@@ -2392,6 +2404,7 @@ class Wizard {
         drawRainbowArc(canvas)
         drawAuraFit(canvas, behind = true)
         drawCloudLayer(canvas, front = false)
+        drawMagic(canvas, front = false)
 
         if (ps.anger > 0.05f) {
             val pulseA = 0.7f + 0.3f * sin(clock * 9f)
@@ -2412,10 +2425,30 @@ class Wizard {
             canvas.restore()
         }
 
+        drawMagic(canvas, front = true)
         if (ps.zzz > 0.05f) drawZzz(canvas, ps.zzz)
-        drawOrbitSparkles(canvas)
+        if (!WizardMagicFx.has(skin.id)) drawOrbitSparkles(canvas)
         drawAuraFit(canvas, behind = false)
         drawMountRing(canvas)
+        canvas.restore()
+    }
+
+    /**
+     * Magia em volta do mago, fora do corpo e da nuvem: acompanha o flutuar e o pulo, mas não gira
+     * nem se deforma com o personagem. A ponta do cajado vem da pose atual.
+     */
+    private fun drawMagic(canvas: Canvas, front: Boolean) {
+        val f = magicFrame
+        val lift = bob + pose.bodyDy + 34f * pose.sit - jump
+        mapPts[0] = tipX; mapPts[1] = tipY
+        localBodyMatrix().mapPoints(mapPts)
+        f.tipX = mapPts[0]; f.tipY = mapPts[1] - lift
+        f.clock = clock; f.power = magicPower; f.ribbons = 1f - smoothstep(0.1f, 0.6f, pose.lie); f.cast = castAmount
+        f.launch = if (launchT >= 0f) launchT / LAUNCH_FX_TIME else -1f
+        f.drag = (pose.tilt / 14f).coerceIn(-1.5f, 1.5f)
+        canvas.save()
+        canvas.translate(0f, lift)
+        if (front) WizardMagicFx.drawFront(canvas, skin.id, f) else WizardMagicFx.drawBack(canvas, skin.id, f)
         canvas.restore()
     }
 
@@ -5057,6 +5090,7 @@ class Wizard {
         const val PATROL_SPEED = 210f   // unidades locais/s (× escala = px/s)
         const val BLINK_TIME = 0.15f
         const val FLOURISH_TIME = 0.55f
+        const val LAUNCH_FX_TIME = 0.9f
         const val REACT_END = 0.5f
         /** Construção com água: erguer o cajado (s) e duração total do gesto (s). */
         const val RAISE_TIME = 0.1f

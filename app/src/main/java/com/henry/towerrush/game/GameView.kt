@@ -1,5 +1,6 @@
 package com.henry.towerrush.game
 
+import com.henry.towerrush.entities.WizardMagicFx
 import com.henry.towerrush.entities.WizardSprites
 
 import android.app.Activity
@@ -527,31 +528,33 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 wz.clearLookTarget()
             }
             GameState.START -> {
-                val s = ws * 1.4f * ((h / w) / 2.15f).coerceIn(0.72f, 1f)
+                // cabe inteiro entre o logo e a ilha: o chapéu nunca passa por trás do logo
+                val room = h * 0.6f - layout.contentTop - uiRenderer.logoBottom(u)
+                val s = min(ws * 1.4f * ((h / w) / 2.15f).coerceIn(0.72f, 1f), max(room / (WizardSprites.BODY_H + 12f), ws * 0.7f))
                 wz.setHome(w / 2f, h * 0.6f, s, 30f * s, 30f * s)
                 wz.clearLookTarget()
             }
             GameState.STORE, GameState.BOT_RANKING, GameState.SETTINGS -> {
                 // mago da tela inicial ~30% maior que antes (0.85 -> 1.1)
                 val s = ws * (if (engine.state == GameState.START) 1.1f else 0.85f)
-                val cx = min(w * 0.80f, w - layout.safeRight - 150f * s)
-                wz.setHome(cx, h * 0.58f, s, 70f * s, max(0f, w - layout.safeRight - 140f * s - cx))
+                val cx = min(w * 0.80f, w - layout.safeRight - WizardMagicFx.HALF_WIDTH * s)
+                wz.setHome(cx, h * 0.58f, s, 70f * s, max(0f, w - layout.safeRight - WizardMagicFx.HALF_WIDTH * s - cx))
                 wz.clearLookTarget()
             }
             GameState.GAME_OVER, GameState.NEW_RECORD -> {
                 // sentado no canto do card de pontuação da tela de derrota
                 uiRenderer.gameOverWizardAnchor(layout.contentWidth, layout.contentHeight, goAnchor)
-                val s = u * 0.5f
-                wz.setHome(layout.contentLeft + goAnchor[0], layout.contentTop + goAnchor[1], s, 0f, 0f)
+                val s = u * 0.46f
+                wz.setHome(min(layout.contentLeft + goAnchor[0], w - layout.safeRight - WizardMagicFx.HALF_WIDTH * s), layout.contentTop + goAnchor[1], s, 0f, 0f)
                 wz.clearLookTarget()
             }
             else -> {
                 // Faixa de patrulha: toda a largura útil, abaixo do placar e acima dos blocos.
-                // A meia-largura visual do mago (nuvem/cajado/brilhos) é ~150 unidades locais.
+                // A meia-largura visual (mago + magia) é WizardMagicFx.HALF_WIDTH.
                 // mago da partida ~25% maior; o topo do chapéu fica onde ficava (cresce para baixo)
                 val s = ws * 0.85f
-                val lo = layout.safeLeft + 150f * s
-                val hi = w - layout.safeRight - 165f * s
+                val lo = layout.safeLeft + WizardMagicFx.HALF_WIDTH * s
+                val hi = w - layout.safeRight - WizardMagicFx.HALF_WIDTH * s
                 val feet = layout.contentTop + 245f * u + 372f * s + 78f * (s - ws * 0.68f)   // abaixo do placar
                 wz.setHome(hi, feet, s, max(0f, hi - lo), 0f)
                 wizardBottomY = feet + 55f * s
@@ -632,10 +635,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             GameState.START -> {
                 // mago no centro, em cima da ilha grande (arte de referência da home)
                 backgroundRenderer.drawHeroIsland(canvas, w / 2f, wizard.homeY + 46f * wizard.homeScale, w * 0.62f, frameTime)
-                val swY = wizard.homeY - 70f * wizard.homeScale
-                backgroundRenderer.drawSwirl(canvas, wizard.homeX, swY, 175f * wizard.homeScale, frameTime, false)
-                wizard.draw(canvas)
-                backgroundRenderer.drawSwirl(canvas, wizard.homeX, swY, 175f * wizard.homeScale, frameTime, true)
+                wizard.draw(canvas)   // a magia em volta é do próprio mago (WizardMagicFx)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 ui(canvas) { cw, ch ->
                     uiRenderer.drawStartScreen(

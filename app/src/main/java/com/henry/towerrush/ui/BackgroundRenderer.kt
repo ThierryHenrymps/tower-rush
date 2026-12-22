@@ -171,33 +171,6 @@ class BackgroundRenderer {
         }
     }
 
-    private val swirlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val swirlOval = RectF()
-
-    /** Redemoinho de magia roxa em volta do mago: metade de trás ([front]=false) e da frente. */
-    fun drawSwirl(canvas: Canvas, cx: Float, cy: Float, rx: Float, time: Long, front: Boolean) {
-        val spin = (time % 4000L) / 4000f * 360f
-        for (ring in 0 until 2) {
-            val ry = rx * (0.26f + 0.06f * ring)
-            swirlOval.set(cx - rx * (1f - 0.12f * ring), cy - ry, cx + rx * (1f - 0.12f * ring), cy + ry)
-            val start = (spin + ring * 150f) % 360f
-            // na elipse, 0..180 é a metade de baixo (frente)
-            for ((wd, col) in arrayOf(rx * 0.07f to 0x40B061FF, rx * 0.035f to 0xAAC58BFF.toInt(), rx * 0.012f to 0xFFF6E8FF.toInt())) {
-                swirlPaint.strokeWidth = wd
-                swirlPaint.color = col
-                for (seg in 0 until 2) {
-                    val a0 = start + seg * 180f
-                    val a = ((a0 % 360f) + 360f) % 360f
-                    val isFront = a < 180f
-                    if (isFront == front) canvas.drawArc(swirlOval, a, 100f.coerceAtMost(if (front) 180f - a else 360f - a), false, swirlPaint)
-                }
-            }
-        }
-    }
-
     /** Folhagem escura nos cantos de baixo. */
     private fun buildFoliage(sw: Int, sh: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
