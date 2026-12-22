@@ -26,6 +26,7 @@ class Tower {
             val b = list[i]
             if (b.maxY < viewTop || b.minY > viewBottom) continue
             if (i > 0) list[i - 1].drawShadowOf(canvas, b)
+            b.covered = i < list.size - 1 && !list[i + 1].isWaterBuilding
             b.draw(canvas)
         }
         if (moving != null) {

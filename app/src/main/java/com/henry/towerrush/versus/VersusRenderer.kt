@@ -149,12 +149,26 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
         arenas.drawPlatform(canvas, e.arena, bxy[0], bxy[1], bxy[2] * 0.62f, color, time, side)
     }
 
+    // degradês fixos, refeitos só quando a tela muda
+    private var tintA: Shader? = null
+    private var tintB: Shader? = null
+    private var tintTop = 0f
+    private var tintH = 0f
+    private var dividerShader: Shader? = null
+    private var dividerTop = 0f
+    private var dividerH = 0f
+
     /** Leve identidade de cor em cada metade (azul do jogador × magenta do rival). */
     private fun drawSideTints(canvas: Canvas, l: VersusLayout, time: Float) {
         val h = l.height
-        fill.shader = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x2226C6FF, Shader.TileMode.CLAMP)
+        if (tintA == null || tintTop != l.areaTop || tintH != h) {
+            tintTop = l.areaTop; tintH = h
+            tintA = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x2226C6FF, Shader.TileMode.CLAMP)
+            tintB = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x22FF3D9A, Shader.TileMode.CLAMP)
+        }
+        fill.shader = tintA
         canvas.drawRect(0f, l.areaTop, l.width / 2f, h, fill)
-        fill.shader = LinearGradient(0f, l.areaTop, 0f, h, 0x00000000, 0x22FF3D9A, Shader.TileMode.CLAMP)
+        fill.shader = tintB
         canvas.drawRect(l.width / 2f, l.areaTop, l.width, h, fill)
         fill.shader = null
     }
@@ -162,7 +176,11 @@ class VersusRenderer(private val arenas: ArenaRenderer) {
     private fun drawDivider(canvas: Canvas, l: VersusLayout, time: Float) {
         val cx = l.width / 2f
         val top = l.hudBottom + 10f * l.u
-        fill.shader = LinearGradient(0f, top, 0f, l.height, intArrayOf(0x00FFFFFF, 0x66E3C8FF, 0x22FFFFFF), null, Shader.TileMode.CLAMP)
+        if (dividerShader == null || dividerTop != top || dividerH != l.height) {
+            dividerTop = top; dividerH = l.height
+            dividerShader = LinearGradient(0f, top, 0f, l.height, intArrayOf(0x00FFFFFF, 0x66E3C8FF, 0x22FFFFFF), null, Shader.TileMode.CLAMP)
+        }
+        fill.shader = dividerShader
         canvas.drawRect(cx - 1.5f * l.u, top, cx + 1.5f * l.u, l.height, fill)
         fill.shader = null
         // faíscas subindo pela divisória

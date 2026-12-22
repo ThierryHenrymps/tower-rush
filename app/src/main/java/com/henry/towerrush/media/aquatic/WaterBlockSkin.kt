@@ -1,11 +1,13 @@
 package com.henry.towerrush.media.aquatic
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -51,8 +53,6 @@ class WaterBlockSkin(
     val screenHeightUnits: Float get() = (widthUnits + depthUnits) * sinT + heightUnits
 
     // ---------- cores (pastel aquático) ----------
-    private val cMidWater = 0xFF4DB6E6.toInt()
-    private val cDeepWater = 0xFF2B7FBF.toInt()
 
     // gradientes em espaço unitário (0..1); a matriz os ajusta a cada face
     private val topShader = LinearGradient(
@@ -81,11 +81,12 @@ class WaterBlockSkin(
     private val top = Path()
     private val left = Path()
     private val right = Path()
-    private val wave = Path()
     private val ripple = Path()
     private val matrix = Matrix()
-    private val pts = FloatArray(14 * 2)
-    private val segs = FloatArray(13 * 4)
+    private val fillMesh = FloatArray((COLS + 1) * 2 * 3)
+    private val foamMesh = FloatArray((COLS + 1) * 2 * 4)
+    private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val bubbleDst = RectF()
     private val twoPi = (2.0 * PI).toFloat()
 
     // vértices do topo (relativos ao centro do topo) e altura atual
@@ -110,7 +111,9 @@ class WaterBlockSkin(
         seed: Int = 0,
         w: Float = widthUnits,
         d: Float = depthUnits,
-        modelHeight: Float = heightUnits
+        modelHeight: Float = heightUnits,
+        /** Há um bloco em cima: do topo só aparece, no máximo, a faixa de um corte. */
+        covered: Boolean = false
     ) {
         if (scale <= 0f) return
         val t = (timeMs % 3_600_000L) / 1000f
@@ -140,7 +143,7 @@ class WaterBlockSkin(
 
         drawSide(canvas, left, leftShader, true, lX, fX, lY, fY, (fX - lX), t, phase)
         drawSide(canvas, right, rightShader, false, fX, rX, fY, rY, (rX - fX), t, phase + 1.3f)
-        drawTop(canvas, t, phase)
+        drawTop(canvas, t, phase, covered)
 
         // arestas de brilho (dão volume de "vidro com água")
         stroke.strokeWidth = h * 0.022f
@@ -167,59 +170,55 @@ class WaterBlockSkin(
         c: Canvas, face: Path, shader: Shader, isLeft: Boolean,
         x0: Float, x1: Float, e0: Float, e1: Float, faceW: Float, t: Float, phase: Float
     ) {
-        c.save()
-        c.clipPath(face)
-
+        // sem clipPath: as ondas já terminam exatamente nas bordas da face (recorte inclinado é caro)
         paint.shader = shader
         paint.alpha = 255
         c.drawPath(face, paint)
         paint.shader = null
 
-        val bottom = maxOf(e0, e1) + h + 40f
-
         // onda de fundo (mais lenta, só no modo normal): ~1 ciclo a cada 360 unidades
         if (!lowQuality) {
-            waveLayer(c, x0, x1, e0, e1, bottom, h * 0.27f, h * 0.060f, faceW / 360f, 1.7f, t, phase,
-                withAlpha(cMidWater, 120), 0, h * 0.02f)
+            waveLayer(c, x0, x1, e0, e1, h * 0.27f, h * 0.060f, faceW / 360f, 1.7f, t, phase,
+                MID, false, h * 0.02f)
         }
         // onda da frente com espuma: ~1 ciclo a cada 230 unidades
-        waveLayer(c, x0, x1, e0, e1, bottom, h * 0.34f, h * 0.050f, faceW / 230f, -2.6f, t, phase + 2f,
-            withAlpha(cDeepWater, 105), 210, h * 0.028f)
+        waveLayer(c, x0, x1, e0, e1, h * 0.34f, h * 0.050f, faceW / 230f, -2.6f, t, phase + 2f,
+            DEEP, true, h * 0.028f)
 
         if (!lowQuality) drawBubbles(c, x0, x1, e0, e1, faceW, t, phase)
-
-        c.restore()
     }
 
+    /**
+     * Uma onda = uma malha com textura (a borda já vem suavizada na textura). Um Path que muda a
+     * cada quadro é recalculado no processador; com a torre inteira de água isso derrubava os quadros.
+     */
     private fun waveLayer(
-        c: Canvas, x0: Float, x1: Float, e0: Float, e1: Float, bottom: Float,
+        c: Canvas, x0: Float, x1: Float, e0: Float, e1: Float,
         inset: Float, amp: Float, waves: Float, speed: Float, t: Float, phase: Float,
-        fill: Int, foamAlpha: Int, foamWidth: Float
+        fill: Bitmap, foam: Boolean, foamWidth: Float
     ) {
-        val n = if (lowQuality) 6 else 12
+        val n = if (lowQuality) 6 else COLS
+        val row = (n + 1) * 2
+        val soft = foamWidth * 0.22f
         for (i in 0..n) {
             val u = i / n.toFloat()
-            pts[i * 2] = x0 + (x1 - x0) * u
-            pts[i * 2 + 1] = e0 + (e1 - e0) * u + inset + amp * sin(twoPi * waves * u + speed * t + phase)
-        }
-        wave.reset()
-        wave.moveTo(pts[0], pts[1])
-        for (i in 1..n) wave.lineTo(pts[i * 2], pts[i * 2 + 1])
-        wave.lineTo(x1, bottom)
-        wave.lineTo(x0, bottom)
-        wave.close()
-        paint.color = fill
-        c.drawPath(wave, paint)
-
-        if (foamAlpha > 0) {
-            for (i in 0 until n) {
-                segs[i * 4] = pts[i * 2]; segs[i * 4 + 1] = pts[i * 2 + 1]
-                segs[i * 4 + 2] = pts[i * 2 + 2]; segs[i * 4 + 3] = pts[i * 2 + 3]
+            val x = x0 + (x1 - x0) * u
+            val e = e0 + (e1 - e0) * u
+            val y = e + inset + amp * sin(twoPi * waves * u + speed * t + phase)
+            val k = i * 2
+            fillMesh[k] = x; fillMesh[k + 1] = y - soft
+            fillMesh[row + k] = x; fillMesh[row + k + 1] = y + soft
+            fillMesh[row * 2 + k] = x; fillMesh[row * 2 + k + 1] = e + h
+            if (foam) {
+                val half = foamWidth * 0.56f
+                foamMesh[k] = x; foamMesh[k + 1] = y - half - soft
+                foamMesh[row + k] = x; foamMesh[row + k + 1] = y - half + soft
+                foamMesh[row * 2 + k] = x; foamMesh[row * 2 + k + 1] = y + half - soft
+                foamMesh[row * 3 + k] = x; foamMesh[row * 3 + k + 1] = y + half + soft
             }
-            stroke.strokeWidth = foamWidth
-            stroke.color = Color.argb(foamAlpha, 255, 255, 255)
-            c.drawLines(segs, 0, n * 4, stroke)
         }
+        c.drawBitmapMesh(fill, n, 2, fillMesh, 0, null, 0, meshPaint)
+        if (foam) c.drawBitmapMesh(FOAM, n, 3, foamMesh, 0, null, 0, meshPaint)
     }
 
     private fun drawBubbles(
@@ -234,25 +233,25 @@ class WaterBlockSkin(
             val by = bottomAt - 0.08f * h - prog * h * 0.62f
             val r = (6f + 2.5f * (i % 3)) * (0.6f + 0.4f * prog)
             val a = (sin(prog * PI.toFloat()) * 190f).toInt().coerceIn(0, 255)
-            stroke.strokeWidth = h * 0.012f
-            stroke.color = Color.argb(a, 255, 255, 255)
-            c.drawCircle(bx, by, r, stroke)
-            paint.color = Color.argb(a / 4, 255, 255, 255)
-            c.drawCircle(bx, by, r, paint)
+            // bolha pronta (anel + miolo): todas saem juntas para a placa de vídeo
+            val out = r * BUBBLE_PAD
+            bubbleDst.set(bx - out, by - out, bx + out, by + out)
+            meshPaint.alpha = a
+            c.drawBitmap(BUBBLES[i % 3], null, bubbleDst, meshPaint)
         }
+        meshPaint.alpha = 255
     }
 
     // ------------------------------------------------------------------ topo
-    private fun drawTop(c: Canvas, t: Float, phase: Float) {
-        c.save()
-        c.clipPath(top)
+    private fun drawTop(c: Canvas, t: Float, phase: Float, covered: Boolean) {
 
         paint.shader = topShader
         paint.alpha = 255
         c.drawPath(top, paint)
         paint.shader = null
 
-        if (!lowQuality) {
+        // (as ondulações e os brilhos ficam sempre dentro do losango: não precisam de recorte)
+        if (!lowQuality && !covered) {
             // ondulações em paralelogramo que se expandem do centro
             stroke.strokeWidth = h * 0.02f
             for (i in 0 until 3) {
@@ -275,14 +274,51 @@ class WaterBlockSkin(
                 }
             }
         }
-        c.restore()
     }
 
-    private fun withAlpha(color: Int, a: Int) =
-        Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+    internal companion object {
+        private const val COLS = 12
 
-    private companion object {
-        val SPARK_P = floatArrayOf(0.30f, 0.70f, 0.55f)
-        val SPARK_Q = floatArrayOf(0.40f, 0.30f, 0.75f)
+        /** Faixa vertical de cor: transparente na borda (suaviza o serrilhado) e cheia no resto. */
+        fun band(argb: Int, bottomSoft: Boolean): Bitmap {
+            val n = 32
+            val edge = if (bottomSoft) n / 3f else n / 2f   // uma linha da malha
+            val px = IntArray(n * 2)
+            for (j in 0 until n) {
+                val v = j + 0.5f
+                var k = (v / edge).coerceAtMost(1f)
+                if (bottomSoft) k = minOf(k, ((n - v) / edge).coerceAtMost(1f))
+                val c = ((Color.alpha(argb) * k).roundToInt() shl 24) or (argb and 0xFFFFFF)
+                px[j * 2] = c; px[j * 2 + 1] = c
+            }
+            return Bitmap.createBitmap(px, 2, n, Bitmap.Config.ARGB_8888)
+        }
+
+        // cores pastel aquáticas, compartilhadas por todos os blocos
+        private val MID = band(0x784DB6E6, false)
+        private val DEEP = band(0x692B7FBF, false)
+        private val FOAM = band(0xD2FFFFFF.toInt(), true)
+
+        private const val BUBBLE_PAD = 1.3f
+        private val BUBBLES = Array(3) { i ->
+            val n = 48
+            Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888).also { b ->
+                val rad = n / 2f / BUBBLE_PAD
+                val c = Canvas(b)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                p.color = Color.argb(63, 255, 255, 255)
+                c.drawCircle(n / 2f, n / 2f, rad, p)
+                p.color = Color.WHITE
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = rad * 2f / ((6f + 2.5f * i) * 0.8f)   // a mesma espessura de traço em toda bolha
+                c.drawCircle(n / 2f, n / 2f, rad, p)
+            }
+        }
+
+        /** Água e espuma do molde (opacas: a transparência vem do Paint). */
+        val MOLD_WATER = band(0xFF2EA8E6.toInt(), false)
+        val MOLD_FOAM = band(0xFFFFFFFF.toInt(), true)
+        private val SPARK_P = floatArrayOf(0.30f, 0.70f, 0.55f)
+        private val SPARK_Q = floatArrayOf(0.40f, 0.30f, 0.75f)
     }
 }

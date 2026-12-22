@@ -1,5 +1,6 @@
 package com.henry.towerrush.entities
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -10,6 +11,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.henry.towerrush.media.aquatic.WaterBlockSkin
 import com.henry.towerrush.media.Voice
 import com.henry.towerrush.media.WizardSfx
 import com.henry.towerrush.powerups.PowerUpType
@@ -4410,16 +4412,22 @@ class Wizard {
 
     // ---------------------------------------------------------------- Nuvem Azul e Roxa (pacote do Maré)
 
-    /** Onda fechada por baixo, para desenhar água em camadas dentro da nuvem. */
-    private fun wavePath(p: Path, base: Float, amp: Float, speed: Float, phase: Float) {
-        p.reset()
-        p.moveTo(-180f, base + sin(phase - 180f * 0.045f + clock * speed) * amp)
-        var wx = -180f
-        while (wx < 180f) {
-            wx += 12f
-            p.lineTo(wx, base + sin(phase + wx * 0.045f + clock * speed) * amp)
+    private val waveFill = FloatArray((WAVE_COLS + 1) * 2 * 3)
+    private val waveCrest = FloatArray((WAVE_COLS + 1) * 2 * 4)
+
+    /** Onda (volume e crista de 3 px) em malha, para a água em camadas dentro da nuvem. */
+    private fun waveMesh(base: Float, amp: Float, speed: Float, phase: Float) {
+        val row = (WAVE_COLS + 1) * 2
+        for (i in 0..WAVE_COLS) {
+            val wx = -180f + i * 12f
+            val y = base + sin(phase + wx * 0.045f + clock * speed) * amp
+            val k = i * 2
+            for (j in 0..2) waveFill[row * j + k] = wx
+            for (j in 0..3) waveCrest[row * j + k] = wx
+            waveFill[k + 1] = y - 0.6f; waveFill[row + k + 1] = y + 0.6f; waveFill[row * 2 + k + 1] = 160f
+            waveCrest[k + 1] = y - 2.1f; waveCrest[row + k + 1] = y - 0.9f
+            waveCrest[row * 2 + k + 1] = y + 0.9f; waveCrest[row * 3 + k + 1] = y + 2.1f
         }
-        p.lineTo(180f, 160f); p.lineTo(-180f, 160f); p.close()
     }
 
     private fun drawTidalBack(canvas: Canvas) {
@@ -4475,12 +4483,11 @@ class Wizard {
         canvas.clipPath(front)
         // três camadas de ondas em velocidades diferentes, com crista clara
         for (i in 0 until 3) {
-            wavePath(path2, 26f + i * 19f, 6f - i, if (i % 2 == 0) 2.2f + i * 0.4f else -2.6f, i * 2.1f)
-            fill.color = TIDAL_WAVES[i]
-            canvas.drawPath(path2, fill)
-            stroke.color = withAlpha(0xFFC9FBFF.toInt(), 170 - i * 40)
-            stroke.strokeWidth = 3f
-            canvas.drawPath(path2, stroke)
+            waveMesh(26f + i * 19f, 6f - i, if (i % 2 == 0) 2.2f + i * 0.4f else -2.6f, i * 2.1f)
+            spritePaint.color = Color.WHITE
+            canvas.drawBitmapMesh(TIDAL_WAVES[i], WAVE_COLS, 2, waveFill, 0, null, 0, spritePaint)
+            spritePaint.alpha = 170 - i * 40
+            canvas.drawBitmapMesh(TIDAL_CREST, WAVE_COLS, 3, waveCrest, 0, null, 0, spritePaint)
         }
         // bolhas subindo por dentro
         for (i in 0 until 5) {
@@ -4509,9 +4516,8 @@ class Wizard {
             val side = if (i % 2 == 0) -1f else 1f
             val gx = side * (70f + i * 12f + ph * 46f)
             val gy = 22f - sin(ph * PI.toFloat()) * 44f + ph * 30f
-            dropPath(path2, gx, gy, 5f + i % 2 * 2f)
             fill.color = withAlpha(if (i % 2 == 0) 0xFF8DF0FF.toInt() else 0xFFB79CFF.toInt(), (255 * sin(ph * PI.toFloat())).toInt())
-            canvas.drawPath(path2, fill)
+            drawDrop(canvas, gx, gy, 5f + i % 2 * 2f)
         }
         for (i in 0 until 8) {
             val ang = clock * (0.6f + (i % 3) * 0.15f) + i * 0.785f
@@ -4609,9 +4615,8 @@ class Wizard {
                     canvas.drawCircle(sx, sy, 10.5f * f * size, fill)
                     if (k % 5 == 3) {
                         val ph = (clock * 1.1f + k * 0.13f + i * 0.5f) % 1f
-                        dropPath(path2, sx, sy + 34f * ph, 4.5f * (1f - ph * 0.5f) * size)
                         fill.color = withAlpha(0xFFA6F5FF.toInt(), (210 * (1f - ph) * dim).toInt())
-                        canvas.drawPath(path2, fill)
+                        drawDrop(canvas, sx, sy + 34f * ph, 4.5f * (1f - ph * 0.5f) * size)
                     }
                 }
                 if ((sin(ang) < 0f) == behind) {
@@ -4950,6 +4955,17 @@ class Wizard {
         )
     }
 
+    private val spriteDst = RectF()
+    private val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private fun tinted(): Paint = spritePaint.also { it.color = fill.color }
+
+    /** Gotinha pronta, tingida com a cor do pincel (mesma forma de [dropPath]). */
+    private fun drawDrop(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        if (r <= 0f) return
+        spriteDst.set(cx - r * 1.2f, cy - r * 2.4f, cx + r * 1.2f, cy + r * 1.2f)
+        canvas.drawBitmap(DROP, null, spriteDst, tinted())
+    }
+
     private fun dropPath(p: Path, cx: Float, cy: Float, r: Float) {
         p.reset()
         p.moveTo(cx, cy - r * 2.1f)
@@ -4992,6 +5008,14 @@ class Wizard {
     }
 
     private fun drawSparkle(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        if (r <= 0f) return
+        if (r <= 24f && fill.shader == null) {
+            // os brilhos pequenos são uma imagem pronta, tingida com a cor do pincel
+            val o = r * SPRITE_PAD
+            spriteDst.set(cx - o, cy - o, cx + o, cy + o)
+            canvas.drawBitmap(SPARKLE, null, spriteDst, tinted())
+            return
+        }
         path2.reset()
         path2.moveTo(cx, cy - r)
         path2.lineTo(cx + r * 0.28f, cy - r * 0.28f)
@@ -5126,7 +5150,37 @@ class Wizard {
         const val AURORA_INK = 0xFF6A3596.toInt()
         val AURORA_SPARKS = intArrayOf(0xFFFFC2EC.toInt(), 0xFFE0B8FF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF8FD0.toInt(), 0xFFB98CFF.toInt())
         val TIDAL_SPARKS = intArrayOf(0xFF9FF4FF.toInt(), 0xFFC3B0FF.toInt(), 0xFFFFFFFF.toInt(), 0xFF4FD2FF.toInt(), 0xFF9B7BFF.toInt())
-        val TIDAL_WAVES = intArrayOf(0x8840C8FF.toInt(), 0x884C7CF5.toInt(), 0x997446E0.toInt())
+        const val WAVE_COLS = 30
+        val TIDAL_WAVES = arrayOf(
+            WaterBlockSkin.band(0x8840C8FF.toInt(), false), WaterBlockSkin.band(0x884C7CF5.toInt(), false),
+            WaterBlockSkin.band(0x997446E0.toInt(), false)
+        )
+        val TIDAL_CREST = WaterBlockSkin.band(0xFFC9FBFF.toInt(), true)
+
+        const val SPRITE_PAD = 1.1f
+        /** Só o contorno (alfa): a cor vem do pincel. */
+        val SPARKLE: Bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ALPHA_8).also { b ->
+            val r = 32f / SPRITE_PAD
+            val p = Path()
+            for (i in 0 until 8) {
+                val d = if (i % 2 == 0) r else r * 0.28f * 1.41421f
+                val a = i * PI.toFloat() / 4f
+                val x = 32f + sin(a) * d; val y = 32f - cos(a) * d
+                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            }
+            p.close()
+            Canvas(b).drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG))
+        }
+        val DROP: Bitmap = Bitmap.createBitmap(48, 72, Bitmap.Config.ALPHA_8).also { b ->
+            val r = 20f; val x = 24f; val y = 48f
+            val p = Path()
+            p.moveTo(x, y - r * 2.1f)
+            p.cubicTo(x + r * 0.4f, y - r * 1.2f, x + r, y - r * 0.6f, x + r, y)
+            p.arcTo(x - r, y - r, x + r, y + r, 0f, 180f, false)
+            p.cubicTo(x - r, y - r * 0.6f, x - r * 0.4f, y - r * 1.2f, x, y - r * 2.1f)
+            p.close()
+            Canvas(b).drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG))
+        }
         val TIDAL_INK = 0xFF1B1F6B.toInt()
         const val TIDAL_TAIL = 20
         val TIDAL_BACK: Shader = LinearGradient(-150f, 0f, 150f, 0f, 0xFF3FA9F0.toInt(), 0xFF6A48D8.toInt(), Shader.TileMode.CLAMP)

@@ -104,7 +104,10 @@ class Block(
     private val leftPath = Path()
     private val rightPath = Path()
     private val shadowPath = Path()
-    private val waterSkin = WaterBlockSkin(slope = IsoProjection.uy / IsoProjection.ux)
+    private val waterSkin by lazy(LazyThreadSafetyMode.NONE) { WaterBlockSkin(slope = IsoProjection.uy / IsoProjection.ux) }
+
+    /** Já existe um bloco sólido em cima deste (a torre avisa ao desenhar). */
+    var covered = false
 
     private val topPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -216,6 +219,7 @@ class Block(
         val n = 8
         surfPath.reset()
         levelPath.reset()
+        val row = (2 * n + 1) * 2
         // face esquerda: (0,0) → (dxp,dyp); face direita: (dxp,dyp) → (lx+dxp, dyp-ly)
         for (i in 0..2 * n) {
             val xx: Float
@@ -230,17 +234,45 @@ class Block(
             val edge = if (i == 0 || i == 2 * n) 0f else 1f
             val wv = sin(xx * 0.045f + t * 7.5f) * amp + sin(xx * 0.11f - t * 11f) * amp * 0.45f
             val y = yy + hl + wv * edge
+            levelMesh[i * 2] = xx; levelMesh[i * 2 + 1] = y
+            levelMesh[row * 2 + i * 2] = xx; levelMesh[row * 2 + i * 2 + 1] = yy + height
             if (i == 0) { surfPath.moveTo(xx, y); levelPath.moveTo(xx, y) } else { surfPath.lineTo(xx, y); levelPath.lineTo(xx, y) }
         }
-        levelPath.lineTo(lx + dxp, dyp - ly + height + 2f)
-        levelPath.lineTo(dxp, dyp + height + 2f)
-        levelPath.lineTo(0f, height + 2f)
+        levelPath.lineTo(lx + dxp, dyp - ly + height)
+        levelPath.lineTo(dxp, dyp + height)
+        levelPath.lineTo(0f, height)
         levelPath.close()
     }
 
+    private val levelMesh = FloatArray(17 * 2 * 3)
+    private val lineMesh = FloatArray(17 * 2 * 4)
+    private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /** Água e linha de espuma do último [buildLevel], em malha: bem mais leve que um Path por quadro. */
+    private fun drawLevelMesh(canvas: Canvas, waterAlpha: Int, foamAlpha: Int, lineW: Float) {
+        val row = 17 * 2
+        val half = lineW * 0.5f
+        for (i in 0..16) {
+            val k = i * 2
+            val x = levelMesh[k]; val y = levelMesh[k + 1]
+            levelMesh[k + 1] = y - 0.7f
+            levelMesh[row + k] = x; levelMesh[row + k + 1] = y + 0.7f
+            for (j in 0..3) lineMesh[row * j + k] = x
+            lineMesh[k + 1] = y - half - 0.7f; lineMesh[row + k + 1] = y - half + 0.7f
+            lineMesh[row * 2 + k + 1] = y + half - 0.7f; lineMesh[row * 3 + k + 1] = y + half + 0.7f
+        }
+        meshPaint.alpha = waterAlpha.coerceIn(0, 255)
+        canvas.drawBitmapMesh(WaterBlockSkin.MOLD_WATER, 16, 2, levelMesh, 0, null, 0, meshPaint)
+        meshPaint.alpha = foamAlpha.coerceIn(0, 255)
+        canvas.drawBitmapMesh(WaterBlockSkin.MOLD_FOAM, 16, 3, lineMesh, 0, null, 0, meshPaint)
+    }
+
     private fun clipToSilhouette(canvas: Canvas) {
+        // um único contorno convexo: o recorte sai de graça na placa de vídeo
         formClip.reset()
-        formClip.addPath(leftPath); formClip.addPath(rightPath); formClip.addPath(topPath)
+        formClip.moveTo(0f, 0f); formClip.lineTo(lx, -ly); formClip.lineTo(lx + dxp, -ly + dyp)
+        formClip.lineTo(lx + dxp, -ly + dyp + height); formClip.lineTo(dxp, dyp + height); formClip.lineTo(0f, height)
+        formClip.close()
         canvas.clipPath(formClip)
     }
 
@@ -263,15 +295,9 @@ class Block(
         canvas.drawPath(rightPath, waterFill)
         waterFill.color = ColorUtils.withAlpha(0xFFD4F8FF.toInt(), 58 + (40 * charged).toInt())
         canvas.drawPath(topPath, waterFill)
-        // água balançando no fundo do molde
-        canvas.save()
-        clipToSilhouette(canvas)
+        // água balançando no fundo do molde (o volume já termina nas arestas: não precisa de recorte)
         buildLevel(0.34f + 0.04f * charged, height * 0.05f, t)
-        waterFill.color = ColorUtils.withAlpha(0xFF2EA8E6.toInt(), 120 + (40 * charged).toInt())
-        canvas.drawPath(levelPath, waterFill)
-        waterLine.strokeWidth = max(2f, height * 0.03f)
-        waterLine.color = ColorUtils.withAlpha(Color.WHITE, 170)
-        canvas.drawPath(surfPath, waterLine)
+        drawLevelMesh(canvas, 120 + (40 * charged).toInt(), 170, max(2f, height * 0.03f))
         // bolhas subindo
         for (i in 0 until 4) {
             val pr = (t * 0.7f + i * 0.27f + seed * 0.13f) % 1f
@@ -283,7 +309,6 @@ class Block(
             waterLine.color = ColorUtils.withAlpha(Color.WHITE, (sin(pr * PI_F) * 200f).toInt())
             canvas.drawCircle(bx, by, height * (0.025f + 0.02f * (i % 2)), waterLine)
         }
-        canvas.restore()
         // contorno luminoso (marca exatamente onde o bloco vai surgir)
         waterLine.strokeWidth = max(2f, height * 0.028f)
         waterLine.color = ColorUtils.withAlpha(0xFFBFF6FF.toInt(), 170 + (60 * charged * pulse).toInt())
@@ -404,7 +429,7 @@ class Block(
         val cx = (topV[0] + topV[4]) * 0.5f
         val cy = (topV[1] + topV[5]) * 0.5f
         val time = (SystemClock.uptimeMillis() * AQUA_ANIM_SPEED).toLong()
-        skin.draw(canvas, cx, cy, scale, time, seed, depth * k, width * k, skin.heightUnits)
+        skin.draw(canvas, cx, cy, scale, time, seed, depth * k, width * k, skin.heightUnits, covered)
     }
 
     /** Sombra projetada por [upper] sobre a face superior deste bloco. */

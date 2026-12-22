@@ -11,6 +11,10 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.Choreographer
+import android.view.Surface
+import android.os.Looper
+import android.os.Process
 import android.view.WindowInsets
 import com.henry.towerrush.ads.AdMobManager
 import com.henry.towerrush.BuildConfig
@@ -313,6 +317,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         startTimeMs = SystemClock.uptimeMillis()
         soundManager.startBackgroundMusic(prefs.musicVolume)
         engine.wizard.skinColor = cosmetics.equippedWizardId
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // o jogo anda a 60 quadros: telas de 90 Hz podem se ajustar a isso
+            holder.surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
+        gameLooper = null
         isRunning = true
         gameThread = Thread(this)
         gameThread?.start()
@@ -325,6 +334,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         isRunning = false
+        gameLooper?.quit()   // sem isto, com a tela apagada (sem vsync) o join() esperaria para sempre
         // app saiu na tela de derrota: a partida clássica já terminou, então conta no Passe
         if (engine.state == GameState.GAME_OVER || engine.state == GameState.NEW_RECORD) countClassicForPass()
         soundManager.release()
@@ -336,35 +346,45 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
     }
 
+    private val frameClock = FrameClock()
+    @Volatile private var gameLooper: Looper? = null
+
+    /** A thread do jogo desenha no ritmo da tela (vsync), sem esperas próprias. */
     override fun run() {
-        while (isRunning) {
-            val t0 = SystemClock.uptimeMillis()
-            val canvas: Canvas? = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) holder.lockHardwareCanvas()
-                else holder.lockCanvas()
-            } catch (e: Exception) {
-                null
-            }
-            if (canvas != null) {
-                try {
-                    update()
-                    render(canvas)
-                } finally {
-                    holder.unlockCanvasAndPost(canvas)
-                }
-            }
-            val wait = 16L - (SystemClock.uptimeMillis() - t0)
-            if (wait > 0L) {
-                try {
-                    Thread.sleep(wait)
-                } catch (e: InterruptedException) {
-                    break
-                }
+        Looper.prepare()
+        gameLooper = Looper.myLooper()
+        if (!isRunning) return   // a superfície já se foi
+        // o jogo passa na frente de tarefas de fundo (ex.: anúncios carregando)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
+        frameClock.reset()
+        val choreographer = Choreographer.getInstance()
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!isRunning) return
+                choreographer.postFrameCallback(this)
+                val steps = frameClock.steps(frameTimeNanos)
+                if (steps > 0) drawFrame(steps)
             }
         }
+        choreographer.postFrameCallback(callback)
+        Looper.loop()
+        choreographer.removeFrameCallback(callback)
     }
 
-
+    private fun drawFrame(steps: Int) {
+        val canvas: Canvas = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) holder.lockHardwareCanvas()
+            else holder.lockCanvas()
+        } catch (e: Exception) {
+            null
+        } ?: return
+        try {
+            repeat(steps) { update() }
+            render(canvas)
+        } finally {
+            holder.unlockCanvasAndPost(canvas)
+        }
+    }
 
     /** Medidas do mundo 1v1 = as mesmas do modo clássico (mesma física e mesmos blocos). */
     private fun syncVersusLayout() {
@@ -406,6 +426,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             engine.onScreenTapped(0f, 0f)
         }
         engine.update()
+        adMobManager.inMatch = engine.state == GameState.PLAYING || engine.state == GameState.WIZARD_SELECTION ||
+            (engine.state == GameState.VERSUS && versus.phase != VersusEngine.Phase.FINISHED)
         if (engine.state == GameState.VERSUS || engine.state == GameState.VERSUS_SETUP || engine.state == GameState.VERSUS_MAP) {
             syncVersusLayout()
             when (engine.state) {

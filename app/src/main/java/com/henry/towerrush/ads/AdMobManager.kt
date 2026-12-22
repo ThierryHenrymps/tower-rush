@@ -2,6 +2,8 @@ package com.henry.towerrush.ads
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
@@ -17,6 +19,20 @@ class AdMobManager(private val context: Context) {
     private var interstitialAd: InterstitialAd? = null
     private var isRewardedLoading = false
     private var isInterstitialLoading = false
+
+    private val main = Handler(Looper.getMainLooper())
+    private var interstitialPending = false
+
+    /**
+     * Partida em andamento? Carregar um anúncio ocupa o processador por alguns segundos, então o
+     * intersticial espera a partida terminar. Pode ser chamado de qualquer thread, a cada quadro.
+     */
+    @Volatile var inMatch = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) main.post { if (interstitialPending) loadInterstitialAd() }
+        }
 
     init {
         try {
@@ -54,6 +70,8 @@ class AdMobManager(private val context: Context) {
 
     fun loadInterstitialAd() {
         if (isInterstitialLoading || interstitialAd != null) return
+        interstitialPending = inMatch
+        if (inMatch) return
         isInterstitialLoading = true
         val adUnitId = BuildConfig.INTERSTITIAL_AD_UNIT_ID
         val adRequest = AdRequest.Builder().build()
