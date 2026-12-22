@@ -23,11 +23,12 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Cenário de fantasia em camadas pintadas (res cen_*.webp, geradas por tools/cenario), com paralaxe.
+ * Cenário de fantasia cartoon, em camadas pintadas no mesmo traço dos magos (res cen_*.webp, geradas por tools/cenario), com paralaxe.
  *
  * - Plano distante: céu, estrelas, cometas, lua, castelo, ilhas na bruma.
  * - Plano intermediário: ilhas, nuvens, luar e quedas de energia (o mago e a torre vêm por cima).
- * - Primeiro plano: ilha principal ([drawMainIsland]), nuvens e névoa ([drawForeground]).
+ * - Primeiro plano: nuvens, névoa e vegetação dos cantos ([drawForeground]); a ilha principal,
+ *   onde o mago fica, é [drawMainIsland].
  *
  * As imagens são só as peças; todo movimento é feito aqui. Por quadro há apenas drawBitmap.
  */
@@ -53,7 +54,7 @@ class BackgroundRenderer(context: Context) {
         R.drawable.cen_ilha0, R.drawable.cen_ilha1, R.drawable.cen_ilha2, R.drawable.cen_ilha3, R.drawable.cen_ilha4,
         R.drawable.cen_ilha_principal,
         R.drawable.cen_nuvem0, R.drawable.cen_nuvem1, R.drawable.cen_nuvem2, R.drawable.cen_nuvem3,
-        R.drawable.cen_nevoa, R.drawable.cen_raios
+        R.drawable.cen_nevoa, R.drawable.cen_raios, R.drawable.cen_frente
     )
 
     /** As pinturas são decodificadas em paralelo, fora da thread principal; o 1º quadro espera por elas. */
@@ -90,8 +91,8 @@ class BackgroundRenderer(context: Context) {
         Item(Kind.ISLAND, 1, 0.06f, 0.275f, 0.50f, 0.30f, phase = 2.4f),
         Item(Kind.CLOUD, 0, 0.10f, 0.455f, 0.66f, 0.34f, 0.0030f, alpha = 225),
         Item(Kind.CLOUD, 2, 0.78f, 0.500f, 0.74f, 0.38f, 0.0026f, alpha = 225),
-        Item(Kind.ISLAND, 0, 0.05f, 0.530f, 0.46f, 0.46f, phase = 4.2f),
-        Item(Kind.ISLAND, 4, 0.955f, 0.505f, 0.42f, 0.52f, phase = 5.0f),
+        Item(Kind.ISLAND, 0, 0.02f, 0.505f, 0.40f, 0.42f, phase = 4.2f),
+        Item(Kind.ISLAND, 4, 0.985f, 0.500f, 0.38f, 0.46f, phase = 5.0f),
         Item(Kind.CLOUD, 1, 0.30f, 0.690f, 0.90f, 0.56f, 0.0040f, alpha = 215)
     )
     private val menuFront = listOf(
@@ -114,7 +115,7 @@ class BackgroundRenderer(context: Context) {
     )
 
     private val falls: Map<Int, List<Fall>> = mapOf(
-        0 to listOf(Fall(0.300f, 0.475f, 0.36f, 0)),
+        0 to listOf(Fall(0.300f, 0.475f, 0.24f, 0)),
         1 to listOf(Fall(0.735f, 0.450f, 0.34f, 1)),
         4 to listOf(Fall(0.300f, 0.470f, 0.32f, 1)),
         CASTLE_FALLS to listOf(Fall(0.360f, 0.655f, 0.20f, 1))
@@ -195,22 +196,29 @@ class BackgroundRenderer(context: Context) {
         if (blend > 0.5f) drawMotes(canvas, time, off, blend * 0.8f)
     }
 
-    /** Ilha principal, no primeiro plano do menu: é onde a torre de blocos se apoia. */
-    fun drawMainIsland(canvas: Canvas, time: Long, cameraOffset: Float = 0f) {
+    /**
+     * Ilha principal do menu, com o centro da relva em ([cx], [grassY]) e largura [size] (fração da
+     * unidade do cenário). É o chão do mago na tela inicial e o fundo dos painéis.
+     */
+    fun drawMainIsland(canvas: Canvas, time: Long, cx: Float, grassY: Float, size: Float) {
         if (art.isEmpty()) return
         val bmp = art[MAIN_ISLAND]
-        val bw = w * 1.32f
+        val bw = unit * size
         val bh = bw * bmp.height / bmp.width
-        val top = h * 0.945f - bh * 0.40f + sin(time / 1700.0).toFloat() * h * 0.002f + cameraOffset * 0.9f
-        blit(canvas, bmp, w / 2f - bw / 2f, top, bw, bh, 255)
+        val bob = sin(time / 1900.0).toFloat() * h * 0.0025f
+        blit(canvas, bmp, cx - bw / 2f, grassY - bh * MAIN_GRASS + bob, bw, bh, 255)
     }
 
-    /** Nuvens e névoa na frente da torre (chamar depois de desenhá-la). */
+    /** Primeiro plano: nuvens, névoa e a vegetação dos cantos (chamar depois da ilha e do mago). */
     fun drawForeground(canvas: Canvas, time: Long, cameraOffset: Float, gameBlend: Float = 0f) {
         if (gameBlend > 0.99f || art.isEmpty()) return
         val scale = 1f - gameBlend
         for (item in menuFront) drawItem(canvas, item, time, cameraOffset, scale)
-        drawMist(canvas, time, h * 0.85f + cameraOffset, h * 0.20f, 0.0090f, (170 * scale).toInt())
+        drawMist(canvas, time, h * 0.86f + cameraOffset, h * 0.18f, 0.0090f, (130 * scale).toInt())
+        val bmp = art[FRONT]
+        val bw = w * (1.05f + 0.006f * sin(time / 2600.0).toFloat())   // balanço quase imperceptível
+        val bh = bw * bmp.height / bmp.width
+        blit(canvas, bmp, (w - bw) / 2f, h - bh * 0.97f + cameraOffset * 1.3f, bw, bh, (255 * scale).toInt())
     }
 
     // ------------------------------------------------------------------ peças
@@ -411,6 +419,9 @@ class BackgroundRenderer(context: Context) {
         const val CLOUD0 = 10
         const val MIST = 14
         const val RAYS = 15
+        const val FRONT = 16
+        /** Altura do centro da relva dentro da pintura da ilha principal. */
+        const val MAIN_GRASS = 0.235f
         const val CASTLE_FALLS = 100
         /** Quantos itens do menu ficam atrás da névoa e do luar. */
         const val FAR_COUNT = 5

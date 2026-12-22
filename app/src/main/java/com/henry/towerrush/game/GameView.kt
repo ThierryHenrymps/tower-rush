@@ -65,9 +65,6 @@ import kotlin.math.sin
 /** Tempo entre o toque num botão da tela inicial e a ação (para o botão afundar). */
 private const val HOME_PRESS_MS = 130L
 
-/** Blocos da torre na tela inicial: para logo abaixo da nuvem do mago (as outras telas usam os 7). */
-private const val HOME_TOWER_BLOCKS = 4
-
 class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, Runnable {
 
     private var gameThread: Thread? = null
@@ -118,7 +115,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val layout = ScreenLayout()
     // Modo 1v1 (Duelo de Magos): motor e desenho próprios, independentes do modo clássico.
     private val versus = VersusEngine(prefs, storeManager)
-    private val arenaRenderer = ArenaRenderer()
+    private val arenaRenderer = ArenaRenderer(context)
     private val versusRenderer = VersusRenderer(arenaRenderer)
     private val arenaSelect = ArenaSelectRenderer(arenaRenderer)
     private val skinScreen = WizardSkinScreen()
@@ -149,7 +146,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     @Volatile private var pendingTap = false
     private var homePressPending = false
 
-    // Torre decorativa da tela inicial (não participa da lógica do jogo).
+    // Torre decorativa da loja (não participa da lógica do jogo).
     private val showcaseTower = Tower()
     private var showcaseKey = ""
     private var showcaseTopBaseX = 0f
@@ -636,13 +633,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
         when (engine.state) {
             GameState.START -> {
-                // torre de blocos do tema equipado, com o mago no centro, em cima dela
-                backgroundRenderer.drawMainIsland(canvas, frameTime, cameraY)
-                if (storeManager.getCurrentTheme().id == "aquatic") {
-                    menuWaterTower.draw(canvas, w, h, frameTime, skipTop = 7 - HOME_TOWER_BLOCKS)
-                } else {
-                    drawShowcase(canvas, w, h, HOME_TOWER_BLOCKS)
-                }
+                // o mago no centro, sobre a ilha principal
+                backgroundRenderer.drawMainIsland(canvas, frameTime, w / 2f, wizard.homeY + 62f * wizard.homeScale, 1.0f)
                 wizard.draw(canvas)   // a magia em volta é do próprio mago (WizardMagicFx)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 ui(canvas) { cw, ch ->
@@ -653,7 +645,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
             }
             GameState.STORE -> {
-                backgroundRenderer.drawMainIsland(canvas, frameTime, cameraY)
+                // na loja a torre continua: ela mostra o tema de blocos equipado
+                backgroundRenderer.drawMainIsland(canvas, frameTime, w / 2f, h * 0.93f, 1.3f)
                 if (storeManager.getCurrentTheme().id == "aquatic") {
                     menuWaterTower.draw(canvas, w, h, frameTime)
                 } else {
@@ -664,22 +657,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 ui(canvas) { cw, ch -> uiRenderer.drawStore(canvas, cw, ch, msg, battlePass.state.pieces) }
             }
             GameState.BOT_RANKING -> {
-                backgroundRenderer.drawMainIsland(canvas, frameTime, cameraY)
-                if (storeManager.getCurrentTheme().id == "aquatic") {
-                    menuWaterTower.draw(canvas, w, h, frameTime)
-                } else {
-                    drawShowcase(canvas, w, h)
-                }
+                backgroundRenderer.drawMainIsland(canvas, frameTime, w / 2f, h * 0.70f, 1.0f)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 ui(canvas) { cw, ch -> uiRenderer.drawBotRanking(canvas, cw, ch, botRankingManager.dailyBestScore, botRankingManager) }
             }
             GameState.SETTINGS -> {
-                backgroundRenderer.drawMainIsland(canvas, frameTime, cameraY)
-                if (storeManager.getCurrentTheme().id == "aquatic") {
-                    menuWaterTower.draw(canvas, w, h, frameTime)
-                } else {
-                    drawShowcase(canvas, w, h)
-                }
+                backgroundRenderer.drawMainIsland(canvas, frameTime, w / 2f, h * 0.70f, 1.0f)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 ui(canvas) { cw, ch -> uiRenderer.drawSettings(canvas, cw, ch, prefs.musicVolume, prefs.sfxVolume, prefs.sfxEnabled) }
             }
@@ -704,12 +687,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 arenaSelect.drawFront(canvas, versus.layout, versusArena, t)
             }
             GameState.VERSUS_SETUP -> {
-                backgroundRenderer.drawMainIsland(canvas, frameTime, cameraY)
-                if (storeManager.getCurrentTheme().id == "aquatic") {
-                    menuWaterTower.draw(canvas, w, h, frameTime)
-                } else {
-                    drawShowcase(canvas, w, h)
-                }
+                backgroundRenderer.drawMainIsland(canvas, frameTime, w / 2f, h * 0.70f, 1.0f)
                 backgroundRenderer.drawForeground(canvas, frameTime, cameraY, gameBlend)
                 versusRenderer.drawSetup(canvas, versus.layout, versusDifficulty, frameTime / 1000f)
                 versus.playerWizard.draw(canvas)
@@ -809,17 +787,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         canvas.restore()
     }
 
-    // ------------------------------------------------------------------ torre da tela inicial
+    // ------------------------------------------------------------------ torre da loja (tema equipado)
 
-    private fun buildShowcase(w: Float, h: Float, n: Int) {
+    private fun buildShowcase(w: Float, h: Float) {
         val theme = storeManager.getCurrentTheme()
-        val key = "${theme.id}_${w.toInt()}_${h.toInt()}_${IsoProjection.version}_$n"
+        val key = "${theme.id}_${w.toInt()}_${h.toInt()}_${IsoProjection.version}"
         if (key == showcaseKey) return
         showcaseKey = key
         showcaseTower.clear()
 
         val ux = IsoProjection.ux
         val uy = IsoProjection.uy
+        val n = 7
         val bh = h * 0.0767f
         val baseCy = h * 0.86f
         val offsets = floatArrayOf(0f, 0.03f, -0.025f, 0.04f, -0.03f, 0.05f, -0.04f)
@@ -838,8 +817,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         showcaseTopBaseX = showcaseTower.getTopBlock()?.x ?: 0f
     }
 
-    private fun drawShowcase(canvas: Canvas, w: Float, h: Float, blocks: Int = 7) {
-        buildShowcase(w, h, blocks)
+    private fun drawShowcase(canvas: Canvas, w: Float, h: Float) {
+        buildShowcase(w, h)
         showcaseTower.getTopBlock()?.let {
             it.x = showcaseTopBaseX + sin(frameTime / 900.0).toFloat() * w * 0.05f / IsoProjection.ux
         }
