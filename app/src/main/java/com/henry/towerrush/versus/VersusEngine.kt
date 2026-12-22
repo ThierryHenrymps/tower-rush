@@ -116,8 +116,9 @@ class VersusEngine(private val prefs: GamePreferences, private val store: StoreM
         val m = metrics ?: return
         difficulty = d
         val theme = store.getCurrentTheme()
-        player.reset(m, theme.colors, theme.id == "aquatic")
-        player.waterBuild = waterBuild()
+        val water = waterBuild()   // o Maré constrói com blocos de água viva
+        player.reset(m, theme.colors, theme.id == "aquatic" || water)
+        player.waterBuild = water
         bot.waterBuild = false
         bot.reset(m, RIVAL_COLORS, false)
         brain.reset()

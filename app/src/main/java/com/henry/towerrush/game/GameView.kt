@@ -1185,7 +1185,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val bx = (ax - IsoProjection.ox) / ux
         val by = ay + (bx - IsoProjection.xRef) * uy
         val colors = storeManager.getCurrentTheme().colors
-        val block = Block(bx, by, w, hgt, colors[(skinDemoCount++) % colors.size], d)
+        val block = Block(bx, by, w, hgt, colors[(skinDemoCount++) % colors.size], d, isAquatic = true)
         block.beginWaterMold()
         skinDemo = block
         skinDemoAt = SystemClock.uptimeMillis()

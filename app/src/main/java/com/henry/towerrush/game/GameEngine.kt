@@ -103,7 +103,7 @@ class GameEngine(
         tower.clear()
 
         val theme = storeManager.getCurrentTheme()
-        val isAquatic = theme.id == "aquatic"
+        val isAquatic = theme.id == "aquatic" || waterBuild()   // o Maré constrói com blocos de água viva
 
         // Bloco base inicial
         val baseBlock = Block(
@@ -133,7 +133,7 @@ class GameEngine(
         }
 
         val theme = storeManager.getCurrentTheme()
-        val isAquatic = theme.id == "aquatic"
+        val isAquatic = theme.id == "aquatic" || waterBuild()   // o Maré constrói com blocos de água viva
         val color = theme.colors[stackCount % theme.colors.size]
 
         movingBlock = Block(
