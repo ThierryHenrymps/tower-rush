@@ -141,7 +141,7 @@ class UIRenderer(private val storeManager: StoreManager) {
 
         // Logo
         val bob = sin(time / 900.0).toFloat() * 6f * u
-        logo?.let { canvas.drawBitmap(it, (width - it.width) / 2f, 150f * u + bob, bitmapPaint) }
+        logo?.let { canvas.drawBitmap(it, (width - it.width) / 2f, 110f * u + bob, bitmapPaint) }
 
         // CLIQUE PARA JOGAR: faixa escura com moldura de joia (tocar em qualquer lugar também joga)
         val pcy = height * 0.752f
@@ -1272,113 +1272,22 @@ class UIRenderer(private val storeManager: StoreManager) {
     // ------------------------------------------------------------------ logo (pré-renderizado)
 
     /** Base do logo do menu (coordenadas do conteúdo), para o chapéu do mago não ficar atrás dele. */
-    fun logoBottom(u: Float): Float = 150f * u + (logo?.height ?: 0) + 6f * u
+    fun logoBottom(u: Float): Float = 110f * u + (logo?.height ?: 0) + 6f * u
 
     private fun ensureLogo(u: Float) {
         if (logo != null && logoU == u) return
         logo?.recycle()
         logoU = u
-        val lw = (700f * u).toInt().coerceAtLeast(64)
-        val lh = (440f * u).toInt().coerceAtLeast(64)
+        val lw = (640f * u).toInt().coerceAtLeast(64)
+        val lh = (390f * u).toInt().coerceAtLeast(64)
         val bmp = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = lw / 2f
 
-        // redemoinho de magia em volta do logo
-        val swirl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-        }
-        val oval = RectF(cx - 330f * u, 150f * u, cx + 330f * u, 330f * u)
-        c.save()
-        c.rotate(-10f, cx, 240f * u)
-        for ((wdt, col) in listOf(26f to 0x33B061FF, 14f to 0x88C58BFF.toInt(), 5f to 0xEEF2DDFF.toInt())) {
-            swirl.strokeWidth = wdt * u
-            swirl.color = col
-            c.drawArc(oval, 150f, 120f, false, swirl)
-            c.drawArc(oval, 330f, 95f, false, swirl)
-        }
-        c.restore()
-        cartoonWord(c, "TOWER", cx, 240f * u, 470f * u, u, 0xFFFFFFFF.toInt(), 0xFFD6CCEB.toInt(), 0xFF6B4FB0.toInt(), 12f * u, 0)
-        cartoonWord(c, "RUSH", cx, 382f * u, 500f * u, u, 0xFFEFA8FF.toInt(), 0xFF8A2BE2.toInt(), 0xFF3F1488.toInt(), 16f * u, 1)
-        Cartoon.crown(c, cx, 6f * u, 170f * u, 118f * u, u)
-        Cartoon.sparkle(c, cx + 270f * u, 168f * u, 18f * u, Color.WHITE, u)
-        Cartoon.sparkle(c, cx - 280f * u, 330f * u, 14f * u, 0xFFFFE98A.toInt(), u)
+        fancyText(c, "TOWER", cx, 200f * u, 470f * u, 0xFFFFFFFF.toInt(), 0xFFE9DEFF.toInt(), 0xFFB6A4E8.toInt(), 9f * u, 0xFF1D0A45.toInt())
+        fancyText(c, "RUSH", cx, 335f * u, 480f * u, 0xFFEE95FF.toInt(), 0xFF9B3BF0.toInt(), 0xFF5A1FB0.toInt(), 13f * u, 0xFF1D0A45.toInt())
+        drawBigCrown(c, cx, 2f * u, 130f * u, 92f * u)
         logo = bmp
-    }
-
-    /**
-     * Palavra do logo letra a letra: cada letra levemente girada (letreiro à mão), contorno de
-     * nanquim grosso, extrusão, degradê no rosto e brilho na parte de cima.
-     */
-    private fun cartoonWord(
-        c: Canvas, text: String, cx: Float, baseline: Float, targetW: Float, u: Float,
-        top: Int, bottom: Int, side: Int, depth: Float, seed: Int
-    ) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.typeface = blackFace
-        p.textSkewX = -0.1f
-        p.textSize = 100f
-        val size = 100f * targetW / p.measureText(text)
-        p.textSize = size
-        val word = Path()
-        val one = Path()
-        val m = android.graphics.Matrix()
-        var x = cx - p.measureText(text) / 2f
-        val tilt = floatArrayOf(-1f, 0.8f, -0.5f, 1f, -0.8f, 0.5f)
-        val lift = floatArrayOf(0.006f, -0.008f, 0.004f, -0.006f, 0.008f, -0.004f)
-        for (i in text.indices) {
-            val ch = text.substring(i, i + 1)
-            val adv = p.measureText(ch)
-            one.reset()
-            p.getTextPath(ch, 0, 1, x, baseline, one)
-            m.setRotate(tilt[(i + seed) % tilt.size], x + adv / 2f, baseline - size * 0.35f)
-            m.postTranslate(0f, lift[(i + seed * 2) % lift.size] * size)
-            one.transform(m)
-            // a fonte desenha letras com traços sobrepostos: une tudo para o contorno não aparecer por dentro
-            word.op(one, Path.Op.UNION)
-            x += adv
-        }
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-            color = Cartoon.INK
-        }
-        // brilho roxo atrás das letras
-        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeJoin = Paint.Join.ROUND
-            color = 0x66A35CFF
-            strokeWidth = size * 0.42f
-            maskFilter = android.graphics.BlurMaskFilter(size * 0.12f, android.graphics.BlurMaskFilter.Blur.NORMAL)
-        }
-        c.drawPath(word, glow)
-        // contorno grosso (rosto + base da extrusão)
-        ink.strokeWidth = size * 0.17f
-        c.save(); c.translate(0f, depth); c.drawPath(word, ink); c.restore()
-        c.drawPath(word, ink)
-        // extrusão
-        p.style = Paint.Style.FILL
-        p.color = side
-        var i = depth
-        while (i >= 1f) {
-            c.save(); c.translate(0f, i); c.drawPath(word, p); c.restore()
-            i -= 1.5f
-        }
-        // rosto
-        p.shader = LinearGradient(0f, baseline - size * 0.78f, 0f, baseline, top, bottom, Shader.TileMode.CLAMP)
-        c.drawPath(word, p)
-        p.shader = null
-        // brilho em faixa no terço de cima
-        c.save()
-        c.clipPath(word)
-        p.color = 0x55FFFFFF
-        c.drawRect(cx - targetW, baseline - size * 0.82f, cx + targetW, baseline - size * 0.52f, p)
-        c.restore()
-        // traço fino de nanquim por cima, para a letra ficar com cara de desenhada
-        ink.strokeWidth = size * 0.035f
-        c.drawPath(word, ink)
     }
 
     private fun fancyText(
@@ -1409,5 +1318,34 @@ class UIRenderer(private val storeManager: StoreManager) {
         }
         p.shader = LinearGradient(0f, baseline - size * 0.75f, 0f, baseline, top, bottom, Shader.TileMode.CLAMP)
         c.drawText(text, cx, baseline, p)
+    }
+
+    private fun drawBigCrown(c: Canvas, cx: Float, top: Float, cw: Float, ch: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val pth = Path()
+        c.save()
+        c.rotate(-6f, cx, top + ch)
+        crownPath(pth, cx, top, cw, ch)
+
+        p.style = Paint.Style.STROKE
+        p.strokeJoin = Paint.Join.ROUND
+        p.strokeWidth = cw * 0.06f
+        p.color = 0xFF1D0A45.toInt()
+        c.drawPath(pth, p)
+
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(0f, top, 0f, top + ch, 0xFFFFE27A.toInt(), 0xFFF2A92B.toInt(), Shader.TileMode.CLAMP)
+        c.drawPath(pth, p)
+        p.shader = null
+
+        p.color = 0xFFD98A12.toInt()
+        c.drawRect(cx - cw / 2f, top + ch * 0.78f, cx + cw / 2f, top + ch, p)
+        p.color = 0xFFFFE9A0.toInt()
+        c.drawCircle(cx - cw / 2f, top + ch * 0.28f, cw * 0.07f, p)
+        c.drawCircle(cx, top + ch * 0.08f, cw * 0.07f, p)
+        c.drawCircle(cx + cw / 2f, top + ch * 0.28f, cw * 0.07f, p)
+        p.color = 0xFFE5334B.toInt()
+        c.drawCircle(cx, top + ch * 0.89f, cw * 0.05f, p)
+        c.restore()
     }
 }

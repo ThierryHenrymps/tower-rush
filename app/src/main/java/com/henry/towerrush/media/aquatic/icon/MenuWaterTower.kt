@@ -23,13 +23,14 @@ class MenuWaterTower(val skin: WaterBlockSkin = WaterBlockSkin()) {
         Slot(570f, 353.4f, 0.000f, -0.45f)
     )
 
-    fun draw(canvas: Canvas, screenW: Float, screenH: Float, timeMs: Long) {
+    fun draw(canvas: Canvas, screenW: Float, screenH: Float, timeMs: Long, skipTop: Int = 0) {
         val scale = screenW * BASE_WIDTH_FRAC / skin.screenWidthUnits
         val step = skin.heightUnits * scale
         val cy0 = screenH * ANCHOR_Y
         val cxMid = screenW * 0.5f
 
         for (i in layout.indices.reversed()) {
+            if (i < skipTop) break
             val s = layout[i]
             skin.draw(
                 canvas,
