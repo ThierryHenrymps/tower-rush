@@ -16,8 +16,10 @@ O jogo será publicado oficialmente na Google Play Store, ficando disponível pa
 ## Imagens do projeto
 
 ### Tela inicial
+<img width="353" height="795" alt="image" src="https://github.com/user-attachments/assets/f6af0a2b-3c2d-4bf9-9a03-3798d278454f" />
 
-<img width="411" height="886" alt="image" src="https://github.com/user-attachments/assets/2490b33b-235d-43f6-beec-f3156ca4da48" />
+
+
 
 
 ### Jogabilidade
